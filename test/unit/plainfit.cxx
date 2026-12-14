@@ -5,6 +5,7 @@
 #include "RooWorkspace.h"
 #include "RooRealVar.h"
 #include "RooMinimizer.h"
+#include "RooFitResult.h"
 #include "RooStats/ModelConfig.h"
 #include "Math/MinimizerOptions.h"
 #include "Math/IOptions.h"

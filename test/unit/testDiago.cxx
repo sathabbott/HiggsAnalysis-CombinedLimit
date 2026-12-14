@@ -66,7 +66,7 @@ void testTwo() {
     w->pdf("fit")->plotOn(frame, RooFit::LineColor(kBlue));
     w->pdf("fit_eig")->plotOn(frame, RooFit::LineColor(kRed));
     frame->Draw();
-    c1->Print("~/public_html/drop/plot.png");
+    c1->Print("testDiago2.png");
 }
 
 void testThree() {
@@ -83,7 +83,7 @@ void testThree() {
     w->pdf("fit0")->plotOn(frame, RooFit::LineColor(kBlue));
     w->pdf("fit0_eig")->plotOn(frame, RooFit::LineColor(kRed));
     frame->Draw();
-    c1->Print("~/public_html/drop/plot.png");
+    c1->Print("testDiago3.png");
 }
 
 

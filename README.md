@@ -97,6 +97,15 @@ The plotting helpers filter long likelihood scans without recursion.
 on Python 3. Run `python3 test/test_plotting.py` to check the limits,
 the retained point errors and a 3,000-point scan.
 
+Build the native test programs with `make -C test/unit` under CMSSW.
+`testSeqMinim.exe` starts each minimizer from a fresh copy of the
+workspace and uses the requested tolerance for both. The two solvers
+can converge to different minima. Compare each one to its own reference.
+The legacy `robustMinimize` retry now checks the estimated distance to
+the minimum with debugging off as well as on.
+
+`testDiago.exe` writes both plots in the current directory.
+
 ### Official documentation
 
 All documentation, including installation instructions, is hosted at
