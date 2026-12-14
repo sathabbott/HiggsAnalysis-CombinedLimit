@@ -52,6 +52,7 @@ class ModelBuilderBase:
             ROOT.gSystem.Load("libHiggsAnalysisCombinedLimit")
             ROOT.TH1.AddDirectory(False)
             self.out = ROOT.RooWorkspace("w", "w")
+            self.out.useFindsWithHashLookup(True)
             # self.out.safe_import = getattr(self.out,"import") # workaround: import is a python keyword
             self.out.safe_import = SafeWorkspaceImporter(self.out)
             self.objstore = {}

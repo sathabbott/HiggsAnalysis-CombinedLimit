@@ -1,6 +1,17 @@
 HiggsAnalysis-CombinedLimit
 ===========================
 
+### Performance branch
+
+This branch starts from v10.1.0. Use the usual installation and command
+line. The reference build uses CMSSW_14_1_0_pre4 and ROOT 6.30/07.
+
+`text2workspace.py` indexes workspace objects by name. For `autoMCStats`,
+the converter connects each process wrapper to its inputs in the workspace.
+It uses the usual recursive import when an input is missing, a name is
+already in use or detailed import tracing is enabled. The wrappers remain
+available for prefit and postfit shapes.
+
 ### Official documentation
 
 All documentation, including installation instructions, is hosted at

@@ -435,7 +435,15 @@ class ShapeBuilder(ModelBuilder):
                     ROOT.RooFit.Silence(),
                 )
         for arg in self.extraImports:
-            # print 'Importing extra arg: %s' % arg.GetName()
+            # Each autoMCStats wrapper refers to an entire channel. Reuse the
+            # servers already imported with model_s instead of cloning that
+            # graph twice for every process in the channel.
+            if type(arg) is ROOT.CMSHistFuncWrapper and self.options.verbose < 3 and not self.out.arg(arg.GetName()):
+                wrapper = ROOT.CMSHistFuncWrapper(arg)
+                wrapper.redirectServers(self.out.components())
+                if all(self.out.components().containsInstance(s) for s in wrapper.servers()):
+                    self.out.safe_import(wrapper, ROOT.RooFit.NoRecursion())
+                    continue
             self.out.safe_import(arg, ROOT.RooFit.RecycleConflictNodes())
         if self.options.fixpars:
             pars = self.out.pdf("model_s").getParameters(self.out.obs)
