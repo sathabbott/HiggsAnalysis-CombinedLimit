@@ -45,7 +45,7 @@ setuptools.setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     package_dir={"": ".python"},
-    packages=setuptools.find_packages(where=".python"),
+    packages=setuptools.find_namespace_packages(where=".python", exclude=["*.__pycache__"]),
     python_requires=">=3.8",
     scripts=["scripts/" + filename for filename in scripts],
 )

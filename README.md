@@ -29,6 +29,11 @@ datasets and PDFs, even when multiple cards use the same names.
 Run `python3 test/test_shape_builder.py` in the Combine environment
 to check this with two small cards.
 
+The `HiggsCouplings_ICHEP12` entry points keep their original names
+and instances. Five models share their implementations with
+`HiggsBenchmarkModels`. Wheels built with `setup.py` now include this
+subpackage, `tool_base` and `util`.
+
 `AsymptoticLimits`, `Significance`, `MultiDimFit`, `FitDiagnostics` and
 `GoodnessOfFit` evaluate the `autoMCStats` process wrappers and products
 of bin constraints on demand during a fit. Combine keeps the usual
