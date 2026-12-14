@@ -17,6 +17,11 @@ It uses the usual recursive import when an input is missing, a name is
 already in use or detailed import tracing is enabled. The wrappers remain
 available for prefit and postfit shapes.
 
+If you used `text2workspace.py --no-wrappers`, `FitDiagnostics` can
+recreate the missing process wrappers from `CMSHistErrorPropagator`
+when you request shapes, normalizations or per-toy predictions. This
+applies to workspaces that retain the individual process histograms.
+
 When estimating shape uncertainties with toys, `FitDiagnostics` reads
 the bin values that `autoMCStats` computed for each process. It does this
 for fixed unit-width bins whose contents are independent of the observable.

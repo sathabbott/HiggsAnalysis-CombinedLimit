@@ -621,6 +621,22 @@ void FitDiagnostics::getShapesAndNorms(RooAbsPdf *pdf, const RooArgSet &obs, std
            plist.removeAll();
            clist.add(err->coefList());
            plist.add(err->wrapperList());
+           // --no-wrappers omits the per-process views. Restore them only
+           // when a diagnostic asks for them, in the original process order.
+           if (plist.empty()) {
+             for (auto *arg : err->funcList()) {
+               auto& func = dynamic_cast<CMSHistFunc&>(*arg);
+               auto *x = dynamic_cast<RooRealVar*>(obs.find(func.getXVar().GetName()));
+               if (!x || x != &func.getXVar())
+                 throw std::runtime_error("Missing autoMCStats observable for " + std::string(func.GetName()));
+               auto wrapper = std::make_unique<CMSHistFuncWrapper>(
+                   (std::string(func.GetName()) + "_wrapper").c_str(), "", *x, func, *err, plist.getSize());
+               plist.add(*wrapper);
+               err->addOwnedComponents(std::move(wrapper));
+             }
+           }
+           if (plist.getSize() != clist.getSize())
+             throw std::runtime_error("Incomplete autoMCStats process list for " + std::string(err->GetName()));
          }
       }
       for (int i = 0, n = clist.getSize(); i < n; ++i) {
