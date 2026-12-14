@@ -3,7 +3,6 @@ from __future__ import absolute_import, print_function
 import os
 import os.path
 import re
-from functools import reduce
 from math import *
 from sys import exit, stderr, stdout
 
@@ -219,172 +218,103 @@ class ModelBuilder(ModelBuilderBase):
         for n in self.DC.frozenNuisances:
             self.out.arg(n).setConstant(True)
 
+    def _importParameter(self, name, source, kind, open_files):
+        parts = source.split(":")
+        recycle = kind == "rateParam"
+        if not recycle and "RecycleConflictNodes" in parts:
+            parts.remove("RecycleConflictNodes")
+            recycle = True
+        filename, workspace = parts
+        key = (filename, workspace)
+        if key not in open_files:
+            f = ROOT.TFile.Open(filename)
+            if not f:
+                raise RuntimeError("No File '%s' found for %s" % (filename, kind))
+            ws = f.Get(workspace)
+            if not ws:
+                raise RuntimeError("Workspace '%s' not in file %s" % (workspace, filename))
+            open_files[key] = (f, ws)
+        arg = open_files[key][1].arg(name)
+        if not arg:
+            raise RuntimeError("No parameter '%s' found for %s in workspace %s from file %s" % (name, kind, workspace, filename))
+        if recycle:
+            self.out.safe_import(arg, ROOT.RooFit.RecycleConflictNodes())
+        else:
+            self.out.safe_import(arg)
+
+    def _makeFlatParameter(self, name, value, limits, constant=False):
+        # RooFactory needs an initial range, even for an unbounded parameter.
+        bounds = limits or "%g,%g" % (-2.0 * abs(float(value)), 2.0 * abs(float(value)))
+        self.doVar("%s[%s,%s]" % (name, value, bounds))
+        var = self.out.var(name)
+        if not limits:
+            var.removeRange()
+        var.setConstant(constant)
+        var.setAttribute("flatParam")
+
     def doExtArgs(self):
         open_files = {}
-        for rp in self.DC.extArgs.keys():
-            if self.out.arg(rp):
+        for name, args in self.DC.extArgs.items():
+            if self.out.arg(name):
                 continue
-            argv = self.DC.extArgs[rp][-1]
-            if ":" in argv:
-                split = argv.split(":")
-                importargs = []
-                if "RecycleConflictNodes" in split:
-                    split.remove("RecycleConflictNodes")
-                    importargs.append(ROOT.RooFit.RecycleConflictNodes())
-                fin, wsn = split
-                if (fin, wsn) in open_files:
-                    wstmp = open_files[(fin, wsn)]
-                    if not wstmp.arg(rp):
-                        raise RuntimeError("No parameter '%s' found for extArg in workspace %s from file %s" % (rp, wsn, fin))
-                    self.out.safe_import(wstmp.arg(rp), *importargs)
-                else:
-                    fitmp = ROOT.TFile.Open(fin)
-                    if not fitmp:
-                        raise RuntimeError("No File '%s' found for extArg" % fin)
-                    wstmp = fitmp.Get(wsn)
-                    if not wstmp:
-                        raise RuntimeError("Workspace '%s' not in file %s" % (wsn, fin))
-                    if not wstmp.arg(rp):
-                        raise RuntimeError("No parameter '%s' found for extArg in workspace %s from file %s" % (rp, wsn, fin))
-                    self.out.safe_import(wstmp.arg(rp), *importargs)
-                    open_files[(fin, wsn)] = wstmp
-            else:
-                param_range = ""
-                param_val = self.DC.extArgs[rp][-1]
-                if len(self.DC.extArgs[rp]) > 3:  # range is included:
-                    param_range = self.DC.extArgs[rp][-1]
-                    param_val = self.DC.extArgs[rp][-2]
-                    if "[" not in param_range:
-                        raise RuntimeError("Expected range arguments [min,max] or [const] for extArg %s " % (rp))
-                    param_range = param_range.strip("[]")
-
-                removeRange = False
-                setConst = param_range == "const"
-                if param_range in ["", "const"]:
-                    v = float(param_val)
-                    param_range = "%g,%g" % (-2.0 * abs(v), 2.0 * abs(v))
-                    removeRange = True
-
-                self.doVar("%s[%s,%s]" % (rp, float(param_val), param_range))
-                if removeRange:
-                    self.out.var(rp).removeRange()
-                self.out.var(rp).setConstant(False)
-                if setConst:
-                    self.out.var(rp).setConstant(True)
-                self.out.var(rp).setAttribute("flatParam")
+            if ":" in args[-1]:
+                self._importParameter(name, args[-1], "extArg", open_files)
+                continue
+            limits = ""
+            value = args[-1]
+            if len(args) > 3:
+                if "[" not in args[-1]:
+                    raise RuntimeError("Expected range arguments [min,max] or [const] for extArg %s " % name)
+                limits = args[-1].strip("[]")
+                value = args[-2]
+            constant = limits == "const"
+            self._makeFlatParameter(name, float(value), "" if constant else limits, constant)
 
     def doRateParams(self):
-        # First support external functions/parameters
-        # keep a map of open files/workspaces
+        def parameters(kind):
+            for entries in self.DC.rateParams.values():
+                for args, limits in entries:
+                    if args[-1] == kind and not self.out.arg(args[0]):
+                        yield args, limits
+
+        # Import external variables before independent parameters and formulas.
         open_files = {}
+        for args, _ in parameters(2):
+            self._importParameter(args[0], args[1], "rateParam", open_files)
 
-        for rp in self.DC.rateParams.keys():
-            for rk in range(len(self.DC.rateParams[rp])):
-                type = self.DC.rateParams[rp][rk][0][-1]
-                if type != 2:
-                    continue
-                argu, argv = (
-                    self.DC.rateParams[rp][rk][0][0],
-                    self.DC.rateParams[rp][rk][0][1],
+        for args, bounds in parameters(0):
+            name, value = args[:2]
+            v = float(value)
+            limits = bounds.strip("[]")
+            if limits:
+                low, high = map(float, limits.split(","))
+                if v < low or v > high:
+                    raise ValueError("Parameter: " + name + " asked to be created out-of-range (it will lead to an error): " + value + ":" + limits)
+            elif self.options.flatParamPrior:
+                raise ValueError(
+                    "Cannot create flat Prior for rateParam nuisance parameter '"
+                    + name
+                    + "' without specifying a range [a,b]. Please fix in the datacard"
                 )
-                if self.out.arg(argu):
-                    continue
-                fin, wsn = argv.split(":")
-                if (fin, wsn) in open_files:
-                    wstmp = open_files[(fin, wsn)]
-                    if not wstmp.arg(argu):
-                        raise RuntimeError("No parameter '%s' found for rateParam in workspace %s from file %s" % (argu, wsn, fin))
-                    self.out.safe_import(wstmp.arg(argu), ROOT.RooFit.RecycleConflictNodes())
+            self._makeFlatParameter(name, value, limits)
+
+        # Keep card order even when expressions refer to later expressions.
+        def build(expressions):
+            pending = []
+            for name, formula, variables in expressions:
+                if all(self.out.arg(a) != None for a in variables.split(",")):
+                    self.doExp(name, formula, variables)
                 else:
-                    fitmp = ROOT.TFile.Open(fin)
-                    if not fitmp:
-                        raise RuntimeError("No File '%s' found for rateParam" % fin)
-                    wstmp = fitmp.Get(wsn)
-                    if not wstmp:
-                        raise RuntimeError("Workspace '%s' not in file %s" % (wsn, fin))
-                    if not wstmp.arg(argu):
-                        raise RuntimeError("No parameter '%s' found for rateParam in workspace %s from file %s" % (argu, wsn, fin))
-                    self.out.safe_import(wstmp.arg(argu), ROOT.RooFit.RecycleConflictNodes())
-                    open_files[(fin, wsn)] = wstmp
-                    # fitmp.Close()
+                    pending.append([name, formula, variables])
+            return pending
 
-        # First do independant parameters, then expressions
-        for rp in self.DC.rateParams.keys():
-            for rk in range(len(self.DC.rateParams[rp])):
-                type = self.DC.rateParams[rp][rk][0][-1]
-                if type != 0:
-                    continue
-                param_range = (self.DC.rateParams[rp][rk][1]).strip("[]")
-                argu, argv = (
-                    self.DC.rateParams[rp][rk][0][0],
-                    self.DC.rateParams[rp][rk][0][1],
-                )
-                if self.out.arg(argu):
-                    continue
-
-                v = float(argv)
-                removeRange = len(param_range) == 0
-                if param_range == "":
-                    if self.options.flatParamPrior:
-                        raise ValueError(
-                            "Cannot create flat Prior for rateParam nuisance parameter '"
-                            + argu
-                            + "' without specifying a range [a,b]. Please fix in the datacard"
-                        )
-                    ## check range. The parameter needs to be created in range. Then we will remove it
-                    param_range = "%g,%g" % (-2.0 * abs(v), 2.0 * abs(v))
-                # additional check for range requested
-                lo_r, hi_r = map(float, param_range.split(","))
-                if v < lo_r or v > hi_r:
-                    raise ValueError("Parameter: " + argu + " asked to be created out-of-range (it will lead to an error): " + argv + ":" + param_range)
-
-                self.doVar("%s[%s,%s]" % (argu, argv, param_range))
-                if removeRange:
-                    self.out.var(argu).removeRange()
-                self.out.var(argu).setConstant(False)
-                self.out.var(argu).setAttribute("flatParam")
-
-        # functions are tricky (functions of functions?)
-        toBeCreated = []
-        for rp in self.DC.rateParams.keys():
-            for rk in range(len(self.DC.rateParams[rp])):
-                type = self.DC.rateParams[rp][rk][0][-1]
-                if type != 1:
-                    continue
-                argu, arge, argv = (
-                    self.DC.rateParams[rp][rk][0][0],
-                    self.DC.rateParams[rp][rk][0][1],
-                    self.DC.rateParams[rp][rk][0][2],
-                )
-                if self.out.arg(argu):
-                    continue
-                if not reduce(
-                    lambda x, y: x * y,
-                    [self.out.arg(a) != None for a in argv.split(",")],
-                    1,
-                ):
-                    toBeCreated.append([argu, arge, argv])
-                else:
-                    self.doExp(argu, arge, argv)
-
-        # by now we 've probably picked up the majority of the, repeat through list until we get them all
-        tbc = toBeCreated[:]
-        while True:
-            toBeCreated = tbc[:]
-            if len(toBeCreated) == 0:
-                break
-            for rp in toBeCreated:
-                argu, arge, argv = rp[0], rp[1], rp[2]
-                if reduce(
-                    lambda x, y: x * y,
-                    [self.out.arg(a) != None for a in argv.split(",")],
-                    1,
-                ):
-                    self.doExp(argu, arge, argv)
-                    tbc.remove([argu, arge, argv])
-            if len(tbc) == len(toBeCreated):
-                print(tbc, " -> ", toBeCreated)
-                raise RuntimeError("Cannot produce following rateParams (dependent parameters not found!) %s" % (",".join([t[0] for t in toBeCreated])))
+        pending = build(args[:3] for args, _ in parameters(1))
+        while pending:
+            remaining = build(pending)
+            if len(remaining) == len(pending):
+                print(remaining, " -> ", pending)
+                raise RuntimeError("Cannot produce following rateParams (dependent parameters not found!) %s" % ",".join(t[0] for t in pending))
+            pending = remaining
 
     def doObservables(self):
         """create pdf_bin<X> and pdf_bin<X>_bonly for each bin"""
@@ -928,13 +858,10 @@ class ModelBuilder(ModelBuilderBase):
                     raise RuntimeError("Physics model returned something that is neither a name, nor 0, nor 1.")
 
                 # look for rate param for this bin
-                if "%sAND%s" % (b, p) in list(self.DC.rateParams.keys()):
-                    for rk in range(len(self.DC.rateParams["%sAND%s" % (b, p)])):
-                        argu = self.DC.rateParams["%sAND%s" % (b, p)][rk][0][0]
-                        if self.out.arg(argu):
-                            factors.append(argu)
-                        else:
-                            raise RuntimeError("No rate parameter found %s, are you sure you defined it correctly in the datacard?" % (argu))
+                for args, _ in self.DC.rateParams.get("%sAND%s" % (b, p), ()):
+                    if not self.out.arg(args[0]):
+                        raise RuntimeError("No rate parameter found %s, are you sure you defined it correctly in the datacard?" % args[0])
+                    factors.append(args[0])
                 selfNormRate = 1.0
                 for n, nofloat, pdf, args, errline in self.DC.systs:
                     if pdf == "param":

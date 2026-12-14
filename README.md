@@ -6,6 +6,11 @@ HiggsAnalysis-CombinedLimit
 This branch starts from v10.1.0. Use the usual installation and command
 line. The reference build uses CMSSW_14_1_0_pre4 and ROOT 6.30/07.
 
+The datacard parser checks active signal and background processes in
+one pass. It expands wildcard rate parameters in process and channel
+order. External arguments and rate parameters share the workspace
+import code, with the usual rules for recycling existing objects.
+
 `text2workspace.py` indexes workspace objects by name. For `autoMCStats`,
 the converter connects each process wrapper to its inputs in the workspace.
 It uses the usual recursive import when an input is missing, a name is

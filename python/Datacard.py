@@ -216,17 +216,12 @@ MB.doModel()
         thrid element as indicated by idx. If there is no entry for a given bin, process and idx an empty list is
         returned.
         """
-        path = ""
-        if bin not in list(self.shapeMap.keys()):
-            if "*" in list(self.shapeMap.keys()):
-                if proc not in self.shapeMap["*"]:
-                    if "*" in list(self.shapeMap["*"].keys()):
-                        path = self.shapeMap["*"]["*"][idx]
-                else:
-                    path = self.shapeMap["*"][proc][idx]
-        else:
-            path = self.shapeMap[bin][proc][idx]
-        return path
+        if bin in self.shapeMap:
+            return self.shapeMap[bin][proc][idx]
+        defaults = self.shapeMap.get("*", {})
+        if proc in defaults:
+            return defaults[proc][idx]
+        return defaults["*"][idx] if "*" in defaults else ""
 
     def path_to_file(self, bin, proc):
         """
@@ -289,19 +284,16 @@ MB.doModel()
         """
         Return all variables defined in the datacard
         """
-        allVars = tuple([syst[0] for syst in self.systs] + list(self.flatParamNuisances.keys()) + list(self.extArgs.keys()) + self.discretes)
-        for rp in self.rateParams:
-            modifiers = self.rateParams[rp]
-            for p in modifiers:
-                allVars += tuple([p[0][0]])
-
+        allVars = [syst[0] for syst in self.systs]
+        allVars.extend(self.flatParamNuisances)
+        allVars.extend(self.extArgs)
+        allVars.extend(self.discretes)
+        for modifiers in self.rateParams.values():
+            allVars.extend(p[0][0] for p in modifiers)
         return list(set(allVars))
 
     def add_syst_id(self, lsyst):
-        if lsyst in list(self.systIDMap.keys()):
-            self.systIDMap[lsyst].append(len(self.systs) - 1)
-        else:
-            self.systIDMap[lsyst] = [len(self.systs) - 1]
+        self.systIDMap.setdefault(lsyst, []).append(len(self.systs) - 1)
 
     def renameNuisanceParameter(self, oldname, newname, process_list=[], channel_list=[]):
         """
@@ -312,38 +304,23 @@ MB.doModel()
         for specific channels/processes, then you should specify a
         process (list or leave empty for all) and channel (list or leave empty for all)
         """
-        existingclashes = {}
-        for lsyst, nofloat, pdf0, args0, errline0 in self.systs[:]:
-            if lsyst == newname:  # found the nuisance exists
-                existingclashes[lsyst] = (nofloat, pdf0, args0, errline0)
-
-        found = False
-        nuisanceID = i = -1
-
         if process_list == []:
             process_list = self.processes
         if channel_list == []:
             channel_list = self.bins
 
-        for lsyst, nofloat, pdf0, args0, errline0 in self.systs[:]:
-            i += 1
-            if lsyst == oldname:  # found the nuisance
-                nuisanceID = i
-                found = True
-                # check if the new name exists
-                if lsyst in list(existingclashes.keys()):
-                    nofloat1, pdf1, args1, errline1 = existingclashes[lsyst]
-
-                else:
-                    pass
-                self.systs[nuisanceID][0] = newname
-                if "shape" in pdf0:
-                    for b in channel_list:
-                        for p in process_list:
-                            self.systematicsShapeMap[newname, b, p] = oldname
-                if "param" in pdf0:
-                    self.systematicsParamMap[oldname] = newname
-
+        found = False
+        for syst in self.systs:
+            if syst[0] != oldname:
+                continue
+            found = True
+            syst[0] = newname
+            if "shape" in syst[2]:
+                for b in channel_list:
+                    for p in process_list:
+                        self.systematicsShapeMap[newname, b, p] = oldname
+            if "param" in syst[2]:
+                self.systematicsParamMap[oldname] = newname
         if not found:
             raise RuntimeError("Error: no parameter found with = %s\n" % oldname)
         return 0

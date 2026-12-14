@@ -321,25 +321,28 @@ def addRateParam(lsyst, f, ret):
         raise RuntimeError(
             "Error, directives of type 'rateParam' should be of form .. name rateParam channel process initial value OR name rateParam channel process formula args"
         )
-    if len(f) == 5:
-        if ".root" in f[4] and ":" in f[4]:
-            ty = 2
-        else:
-            ty = 0
-        tmp_exp = [[lsyst, f[4], ty], ""]  # Case for free parameter with no range
-    elif len(f) == 6:
-        if "[" in f[-1] and "]" in f[-1]:
-            tmp_exp = [[lsyst, f[4], 0], f[-1]]
-        else:
-            tmp_exp = [[lsyst, f[4], f[5], 1], ""]
-    # check for malformed bin/process
-    if f[2] not in ret.bins or f[3] not in ret.processes:
-        raise RuntimeError(" No such channel/process '%s/%s', malformed line:\n   %s" % (f[2], f[3], " ".join(f)))
-    key = "%sAND%s" % (f[2], f[3])
-    if key in ret.rateParams:
-        ret.rateParams[key].append(tmp_exp)
+    wildcard = "*" in f[3] or "*" in f[2]
+    if wildcard:
+        processes = fnmatch.filter(ret.processes, f[3])
+        bins = fnmatch.filter(ret.bins, f[2])
+        if not processes or not bins:
+            raise RuntimeError("rateParam %s with process %r bin %r doesn't match anything." % (lsyst, f[3], f[2]))
     else:
-        ret.rateParams[key] = [tmp_exp]
+        processes, bins = [f[3]], [f[2]]
+    if not wildcard and (f[2] not in ret.bins or f[3] not in ret.processes):
+        raise RuntimeError(" No such channel/process '%s/%s', malformed line:\n   %s" % (f[2], f[3], " ".join(f)))
+    # 0 = independent parameter, 1 = formula, 2 = import from a workspace.
+    if len(f) == 5:
+        kind = 2 if ".root" in f[4] and ":" in f[4] else 0
+        args, bounds = [lsyst, f[4], kind], ""
+    elif "[" in f[-1] and "]" in f[-1]:
+        args, bounds = [lsyst, f[4], 0], f[-1]
+    else:
+        args, bounds = [lsyst, f[4], f[5], 1], ""
+    for process in processes:
+        for channel in bins:
+            key = "%sAND%s" % (channel, process)
+            ret.rateParams.setdefault(key, []).append([args[:], bounds])
     ret.rateParamsOrder.add(lsyst)
 
 
@@ -423,19 +426,18 @@ def parseCard(file, options):
                     (processline, sigline) = (sigline, processline)
                 if len(sigline) != len(processline):
                     raise RuntimeError("'bin' line has a different length than 'process' line.")
-                hadBins = len(ret.bins) > 0
-                for i, b in enumerate(binline):
-                    p = processline[i]
-                    s = int(sigline[i]) <= 0  # <=0 for signals, >0 for backgrounds
-                    ret.keyline.append((b, processline[i], s))
-                    if hadBins:
-                        if b not in ret.bins:
+                # The two dictionaries also serve as ordered membership indexes.
+                hadBins = bool(ret.bins)
+                ret.exp = {b: {} for b in ret.bins}
+                ret.isSignal = dict.fromkeys(processline)
+                ret.processes = list(ret.isSignal)
+                for b, p, number in zip(binline, processline, sigline):
+                    ret.keyline.append((b, p, int(number) <= 0))
+                    if b not in ret.exp:
+                        if hadBins:
                             raise RuntimeError("Bin %s not among the declared bins %s" % (b, ret.bins))
-                    else:
-                        if b not in ret.bins:
-                            ret.bins.append(b)
-                    if p not in ret.processes:
-                        ret.processes.append(p)
+                        ret.bins.append(b)
+                        ret.exp[b] = {}
                 if nprocesses == -1:
                     nprocesses = len(ret.processes)
                 if nbins == -1:
@@ -445,8 +447,6 @@ def parseCard(file, options):
                         raise RuntimeError("Found %d processes (%s), declared jmax = %d" % (len(ret.processes), ret.processes, nprocesses))
                 if nbins != len(ret.bins):
                     raise RuntimeError("Found %d bins (%s), declared imax = %d" % (len(ret.bins), ret.bins, nbins))
-                ret.exp = dict([(b, {}) for b in ret.bins])
-                ret.isSignal = dict([(p, None) for p in ret.processes])
                 if ret.obs != [] and type(ret.obs) == list:  # still as list, must change into map with bin names
                     ret.obs = dict([(b, ret.obs[i]) for i, b in enumerate(ret.bins)])
                 for b, p, s in ret.keyline:
@@ -481,11 +481,7 @@ def parseCard(file, options):
             pdf = f[1]
             args = []
             numbers = f[2:]
-            if lsyst in list(ret.systIDMap.keys()) and pdf in [
-                "shape",
-                "shapeN",
-                "lnN",
-            ]:
+            if pdf in ("shape", "shapeN", "lnN") and lsyst in ret.systIDMap:
                 types = [ret.systs[j][2] for j in ret.systIDMap[lsyst]]
                 if "shape" in types:
                     if pdf == "lnN":
@@ -543,23 +539,7 @@ def parseCard(file, options):
                 ret.extArgs[lsyst] = f[:]
                 continue
             elif pdf == "rateParam":
-                if ("*" in f[3]) or ("*" in f[2]):  # all channels/processes
-                    found = False
-                    for c in ret.processes:
-                        for b in ret.bins:
-                            if not fnmatch.fnmatch(c, f[3]):
-                                continue
-                            if not fnmatch.fnmatch(b, f[2]):
-                                continue
-                            f_tmp = f[:]
-                            f_tmp[2] = b
-                            f_tmp[3] = c
-                            addRateParam(lsyst, f_tmp, ret)
-                            found = True
-                    if not found:
-                        raise RuntimeError("rateParam %s with process %r bin %r doesn't match anything." % (lsyst, f[3], f[2]))
-                else:
-                    addRateParam(lsyst, f, ret)
+                addRateParam(lsyst, f, ret)
                 continue
             elif pdf == "discrete":
                 args = f[2:]
@@ -633,8 +613,7 @@ def parseCard(file, options):
                 raise RuntimeError(
                     "Malformed systematics line %s of length %d: while bins and process lines have length %d" % (lsyst, len(numbers), len(ret.keyline))
                 )
-            errline = dict([(b, {}) for b in ret.bins])
-            nonNullEntries = 0
+            errline = {b: {} for b in ret.bins}
             for (b, p, s), r in zip(ret.keyline, numbers):
                 if "/" in r:  # "number/number"
                     if (pdf not in ["lnN", "lnU"]) and ("?" not in pdf):
@@ -668,32 +647,25 @@ def parseCard(file, options):
 
         raise
 
-    # check if there are bins with no rate
+    # Collect the kinds of active processes once, then report in card order.
+    active = {b: set() for b in ret.bins}
+    for b, p, signal in ret.keyline:
+        if ret.exp[b][p] != 0:
+            active[b].add(signal)
     for b in ret.bins:
-        np_bin = sum([(ret.exp[b][p] != 0) for (b1, p, s) in ret.keyline if b1 == b])
-        ns_bin = sum([(ret.exp[b][p] != 0) for (b1, p, s) in ret.keyline if b1 == b and s])
-        nb_bin = sum([(ret.exp[b][p] != 0) for (b1, p, s) in ret.keyline if b1 == b and not s])
-        if np_bin == 0:
+        if not active[b]:
             raise RuntimeError("Bin %s has no processes contributing to it" % b)
-        if ns_bin == 0 and not options.allowNoSignal:
+        if True not in active[b] and not options.allowNoSignal:
             stderr.write("Warning: Bin %s has no signal processes contributing to it\n" % b)
-        if nb_bin == 0 and not options.allowNoBackground:
+        if False not in active[b] and not options.allowNoBackground:
             raise RuntimeError("Bin %s has no background processes contributing to it" % b)
     # cleanup systematics that have no effect to avoid zero derivatives
     syst2 = []
     for lsyst, nofloat, pdf, args, errline in ret.systs:
-        nonNullEntries = 0
-        if pdf == "param" or pdf == "constr" or pdf == "discrete" or pdf == "rateParam" or pdf == "flatParam":  # this doesn't have an errline
+        if pdf in ("param", "constr", "discrete", "rateParam", "flatParam") or any(
+            errline[b][p] != 0.0 and (pdf != "lnN" or errline[b][p] != 1.0) and ret.exp[b][p] != 0 for b, p, _ in ret.keyline
+        ):
             syst2.append((lsyst, nofloat, pdf, args, errline))
-            continue
-        for b, p, s in ret.keyline:
-            r = errline[b][p]
-            nullEffect = r == 0.0 or (pdf == "lnN" and r == 1.0)
-            if not nullEffect and ret.exp[b][p] != 0:
-                nonNullEntries += 1  # is this a zero background?
-        if nonNullEntries != 0:
-            syst2.append((lsyst, nofloat, pdf, args, errline))
-
         elif nuisances != -1:
             nuisances -= 1  # remove from count of nuisances, since qe skipped it
     ret.systs = syst2
