@@ -22,6 +22,7 @@
 #include "TFile.h"
 #include <RooStats/ModelConfig.h>
 #include "../interface/CMSHistErrorPropagator.h"
+#include "../interface/CMSHistFuncWrapper.h"
 #include "../interface/Combine.h"
 #include "../interface/Significance.h"
 #include "../interface/ProfiledLikelihoodRatioTestStatExt.h"
@@ -686,6 +687,7 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
 	// now let's start with the central values
 	std::vector<double> vals(snm.size(), 0.), sumx2(snm.size(), 0.);
 	std::vector<TH1 *> shapes(snm.size(), 0), shapes2(snm.size(), 0);
+	std::vector<CMSHistFuncWrapper const*> wrappers(snm.size());
 	std::vector<int> bins(snm.size(), 0), sig(snm.size(), 0);
 	std::map<std::string, TH1 *> totByCh, totByCh2, sigByCh, sigByCh2, bkgByCh, bkgByCh2,  widthByCh;
 	std::map<std::string, TH2 *> totByCh2Covar;
@@ -708,7 +710,14 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
 		if (fOut != 0 && saveShapes_ && pair->second.obs.getSize() == 1)
 		{
 			RooRealVar *x = (RooRealVar *)pair->second.obs.at(0);
-			TH1 *hist = pair->second.pdf->createHistogram("", *x, pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
+			auto const& shape = *pair->second.pdf;
+			if (saveWithUncertainties_ && typeid(shape) == typeid(CMSHistFuncWrapper) &&
+			    x->getBinning().isUniform() && !x->getBinning().isParameterized() &&
+			    x->getMax() - x->getMin() == x->getBins() && !runtimedef::get("FAST_VERTICAL_MORPH")) {
+				auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
+				if (wrapper.canUseBinCache(*x)) wrappers[i] = &wrapper;
+			}
+			TH1 *hist = shape.createHistogram("", *x, pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
 			for (int binN = 1; binN <= hist->GetNbinsX(); ++binN)
 			{
 				hist->SetBinError(binN, 0);
@@ -894,8 +903,26 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
 				{
 					// and also deviations in the shapes
 					RooRealVar *x = (RooRealVar *)pair->second.obs.at(0);
-					std::unique_ptr<TH1> hist(pair->second.pdf->createHistogram(pair->second.pdf->GetName(), *x,
-																				pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+					// Each autoMCStats wrapper already holds the bin values indexed
+					// by the observable. For fixed unit bins we need no projection.
+					auto const& shape = *pair->second.pdf;
+					std::unique_ptr<TH1> hist;
+					if (auto wrapper = wrappers[i]) {
+						wrapper->updateCache();
+						hist.reset(x->createHistogram(shape.GetName()));
+						for (int b = 1; b <= hist->GetNbinsX(); ++b) {
+							double value = wrapper->cache().GetAt(hist->GetBinCenter(b));
+							if (!std::isfinite(value) || RooAbsReal::numEvalErrors()) {
+								hist.reset();
+								break;
+							}
+							hist->SetBinContent(b, value);
+						}
+					}
+					if (!hist) {
+						hist.reset(shape.createHistogram(shape.GetName(), *x,
+						    pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+					}
 					hist->Scale(pair->second.norm->getVal() / hist->Integral("width"));
 					for (int b = 1; b <= bins[i]; ++b)
 					{

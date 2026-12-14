@@ -71,6 +71,18 @@ void CMSHistFuncWrapper::updateCache() const {
   sentry_.reset();
 }
 
+bool CMSHistFuncWrapper::canUseBinCache(RooRealVar const& x) const {
+  if (&x_.arg() != &x) return false;
+  updateCache(); // link the parameters of every process that contributes to the shifts
+  if (sentry_.dependsOn(x)) return false;
+  for (auto *func : perr_->funcList()) {
+    for (auto *server : func->servers()) {
+      if (dynamic_cast<CMSExternalMorph*>(server)) return false;
+    }
+  }
+  return true;
+}
+
 Double_t CMSHistFuncWrapper::evaluate() const {
   updateCache();
   return cache_.GetAt(x_);

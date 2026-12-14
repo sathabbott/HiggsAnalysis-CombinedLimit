@@ -40,6 +40,7 @@ class CMSHistFuncWrapper : public RooAbsReal {
   Double_t analyticalIntegral(Int_t code, const char* rangeName = 0) const override;
 
   void updateCache() const;
+  bool canUseBinCache(RooRealVar const& x) const;
 
   inline FastHisto const& cache() const { return cache_; }
 

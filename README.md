@@ -17,6 +17,12 @@ It uses the usual recursive import when an input is missing, a name is
 already in use or detailed import tracing is enabled. The wrappers remain
 available for prefit and postfit shapes.
 
+When estimating shape uncertainties with toys, `FitDiagnostics` reads
+the bin values that `autoMCStats` computed for each process. It does this
+for fixed unit-width bins whose contents are independent of the observable.
+It keeps the RooFit projection for other shapes, external morphs and
+`FAST_VERTICAL_MORPH`. The central histogram still comes from RooFit.
+
 If you build several datacards in one Python process, create a
 `ShapeBuilder` for each card. Each builder now keeps its own shapes,
 datasets and PDFs, even when multiple cards use the same names.
