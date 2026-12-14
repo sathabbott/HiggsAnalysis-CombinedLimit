@@ -23,6 +23,12 @@ for fixed unit-width bins whose contents are independent of the observable.
 It keeps the RooFit projection for other shapes, external morphs and
 `FAST_VERTICAL_MORPH`. The central histogram still comes from RooFit.
 
+Use `--saveShapes --saveWithUncertainties` for per-channel covariance
+matrices. Only `--saveOverallShapes --saveWithUncertainties` allocates
+the two matrices spanning all channels. Their memory cost grows with
+the square of the total number of bins. If a process filter selects
+only signals, the overall background histogram is empty.
+
 If you build several datacards in one Python process, create a
 `ShapeBuilder` for each card. Each builder now keeps its own shapes,
 datasets and PDFs, even when multiple cards use the same names.

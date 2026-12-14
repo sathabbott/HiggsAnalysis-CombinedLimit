@@ -655,575 +655,365 @@ void FitDiagnostics::getShapesAndNorms(RooAbsPdf *pdf, const RooArgSet &obs, std
 
 void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, RooArgSet &out, NuisanceSampler &sampler, TDirectory *fOut, const std::string &postfix, RooAbsData &data)
 {
-	// fill in a map
-	std::map<std::string, ShapeAndNorm> snm;
-	getShapesAndNorms(pdf, obs, snm, "");
-	typedef std::map<std::string, ShapeAndNorm>::const_iterator IT;
-	typedef std::map<std::string, TH1 *>::const_iterator IH;
-	typedef std::map<std::string, TGraphAsymmErrors *>::const_iterator IG;
-	typedef std::map<std::string, TH2 *>::const_iterator IH2;
-	// create directory structure for shapes
-	TDirectory *shapeDir = fOut && saveShapes_ ? fOut->mkdir((std::string("shapes") + postfix).c_str()) : 0;
-	std::map<std::string, TDirectory *> shapesByChannel;
-	std::map<std::string, TGraphAsymmErrors *> datByCh;
-	if (shapeDir)
-	{
-		for (IT it = snm.begin(), ed = snm.end(); it != ed; ++it)
-		{
-			TDirectory *&sub = shapesByChannel[it->second.channel];
-			if (sub == 0)
-			{
-				sub = shapeDir->mkdir(it->second.channel.c_str());
-				RooRealVar *x = (RooRealVar *)it->second.obs.at(0);
-				RooDataHist *dataCut = (RooDataHist *)data.reduce(RooFit::Cut(TString("CMS_channel==CMS_channel::" + it->second.channel)));
-				TH1 *dH = dataCut->createHistogram("data", *x);
-				TGraphAsymmErrors *dGraph = utils::makeDataGraph(dH, /*asDensity*/ true);
-				datByCh[it->second.channel] = (TGraphAsymmErrors *)dGraph->Clone();
-				datByCh[it->second.channel]->SetNameTitle("data", (it->second.process + " in " + it->second.channel).c_str());
-				delete dH;
-			}
-		}
-	}
-	// now let's start with the central values
-	std::vector<double> vals(snm.size(), 0.), sumx2(snm.size(), 0.);
-	std::vector<TH1 *> shapes(snm.size(), 0), shapes2(snm.size(), 0);
-	std::vector<CMSHistFuncWrapper const*> wrappers(snm.size());
-	std::vector<int> bins(snm.size(), 0), sig(snm.size(), 0);
-	std::map<std::string, TH1 *> totByCh, totByCh2, sigByCh, sigByCh2, bkgByCh, bkgByCh2,  widthByCh;
-	std::map<std::string, TH2 *> totByCh2Covar;
-	std::map<std::string, double> norm_tot, norm_sig, norm_bkg;
-	std::map<std::string, double> sumx2_tot, sumx2_sig, sumx2_bkg;
-	std::map<std::string, double> diff_tot, diff_sig, diff_bkg;
-	std::vector<std::string> channel_names;
-	IT bg = snm.begin(), ed = snm.end(), pair;
-	int i;
-	for (pair = bg, i = 0; pair != ed; ++pair, ++i)
-	{
-		vals[i] = pair->second.norm->getVal();
-		channel_names.push_back(pair->second.channel);
-		norm_tot.find(pair->second.channel) == norm_tot.end() ? norm_tot[pair->second.channel] = vals[i] : norm_tot[pair->second.channel] += vals[i];
-		if (pair->second.signal)
-			norm_sig.find(pair->second.channel) == norm_sig.end() ? norm_sig[pair->second.channel] = vals[i] : norm_sig[pair->second.channel] += vals[i];
-		else
-			norm_bkg.find(pair->second.channel) == norm_bkg.end() ? norm_bkg[pair->second.channel] = vals[i] : norm_bkg[pair->second.channel] += vals[i];
-		// out.addOwned(*(new RooConstVar(pair->first.c_str(), "", pair->second.norm->getVal())));
-		if (fOut != 0 && saveShapes_ && pair->second.obs.getSize() == 1)
-		{
-			RooRealVar *x = (RooRealVar *)pair->second.obs.at(0);
-			auto const& shape = *pair->second.pdf;
-			if (saveWithUncertainties_ && typeid(shape) == typeid(CMSHistFuncWrapper) &&
-			    x->getBinning().isUniform() && !x->getBinning().isParameterized() &&
-			    x->getMax() - x->getMin() == x->getBins() && !runtimedef::get("FAST_VERTICAL_MORPH")) {
-				auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
-				if (wrapper.canUseBinCache(*x)) wrappers[i] = &wrapper;
-			}
-			TH1 *hist = shape.createHistogram("", *x, pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
-			for (int binN = 1; binN <= hist->GetNbinsX(); ++binN)
-			{
-				hist->SetBinError(binN, 0);
-			}
-			hist->SetNameTitle(pair->second.process.c_str(), (pair->second.process + " in " + pair->second.channel).c_str());
-			hist->Scale(vals[i] / hist->Integral("width"));
-			hist->SetDirectory(shapesByChannel[pair->second.channel]);
-			shapes[i] = hist;
-			// if (saveWithUncertainties_) {
-			shapes2[i] = (TH1 *)hist->Clone();
-			shapes2[i]->SetDirectory(0);
-			shapes2[i]->Reset();
-			bins[i] = hist->GetNbinsX();
-			TH1 *&htot = totByCh[pair->second.channel];
-			if (htot == 0)
-			{
-				htot = (TH1 *)hist->Clone();
-				htot->SetName("total");
-				htot->SetTitle(Form("Total signal+background in %s", pair->second.channel.c_str()));
-				htot->SetDirectory(shapesByChannel[pair->second.channel]);
-				TH1 *htot2 = (TH1 *)hist->Clone();
-				htot2->Reset();
-				htot2->SetDirectory(0);
-				totByCh2[pair->second.channel] = htot2;
+    std::map<std::string, ShapeAndNorm> snm;
+    getShapesAndNorms(pdf, obs, snm, "");
+    TDirectory *shapeDir = fOut && saveShapes_ ? fOut->mkdir(("shapes" + postfix).c_str()) : nullptr;
 
-				TH2F *htot2covar = new TH2F("total_covar", "Covariance signal+background", bins[i], 0, bins[i], bins[i], 0, bins[i]);
-				htot2covar->GetXaxis()->SetTitle("Bin number");
-				htot2covar->GetYaxis()->SetTitle("Bin number");
-				htot2covar->GetZaxis()->SetTitle(Form("covar (%s)", hist->GetYaxis()->GetTitle()));
-				htot2covar->SetDirectory(0);
-				totByCh2Covar[pair->second.channel] = htot2covar;
+    // ROOT owns the nominal shapes in the output directories. Temporary
+    // histograms are detached and live only through this call.
+    auto emptyCopy = [](TH1 *hist) {
+        std::unique_ptr<TH1> copy(static_cast<TH1 *>(hist->Clone()));
+        copy->SetDirectory(nullptr);
+        copy->Reset();
+        return copy;
+    };
+    struct Sum {
+        double norm = 0, delta = 0, sum2 = 0;
+        bool filled = false;
+        TH1 *shape = nullptr;
+        std::unique_ptr<TH1> toy, squared;
+    };
+    struct Channel {
+        TDirectory *dir = nullptr;
+        std::unique_ptr<TGraphAsymmErrors> data;
+        Sum total, signal, background;
+        std::unique_ptr<TH2F> covariance;
+        std::vector<double> values, deltas;
+        int offset = 0;
+    };
+    struct Process {
+        double norm = 0, sum2 = 0;
+        TH1 *shape = nullptr;
+        std::unique_ptr<TH1> squared;
+        CMSHistFuncWrapper const *wrapper = nullptr;
+    };
+    std::map<std::string, Channel> channels;
+    std::vector<Process> processes(snm.size());
 
-				// The bin width is stored so that
-				// one can later reverse bin width normalization
-				// if desired
-				TH1 *hwidth = (TH1 *)htot->Clone("width");
-				for (int i = 1; i < hwidth->GetNbinsX() + 1; i++)
-				{
-					float width = hwidth->GetBinWidth(i);
-					hwidth->SetBinContent(i, width);
-				}
-				widthByCh[pair->second.channel] = hwidth;
-			}
-			else
-			{
-				htot->Add(hist);
-			}
-			sig[i] = pair->second.signal;
-			TH1 *&hpart = (sig[i] ? sigByCh : bkgByCh)[pair->second.channel];
-			if (hpart == 0)
-			{
-				hpart = (TH1 *)hist->Clone();
-				hpart->SetName((sig[i] ? "total_signal" : "total_background"));
-				hpart->SetTitle(Form((sig[i] ? "Total signal in %s" : "Total background in %s"), pair->second.channel.c_str()));
-				hpart->SetDirectory(shapesByChannel[pair->second.channel]);
-				TH1 *hpart2 = (TH1 *)hist->Clone();
-				hpart2->Reset();
-				hpart2->SetDirectory(0);
-				(sig[i] ? sigByCh2 : bkgByCh2)[pair->second.channel] = hpart2;
-			}
-			else
-			{
-				hpart->Add(hist);
-			}
-			//}
-		}
-	}
+    if (shapeDir) {
+        for (auto const& [key, info] : snm) {
+            auto& ch = channels[info.channel];
+            if (ch.dir) continue;
+            ch.dir = shapeDir->mkdir(info.channel.c_str());
+            auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
+            std::unique_ptr<RooAbsData> cut(data.reduce(RooFit::Cut(TString("CMS_channel==CMS_channel::" + info.channel))));
+            std::unique_ptr<TH1> hist(cut->createHistogram("data", x));
+            ch.data.reset(utils::makeDataGraph(hist.get(), /*asDensity=*/true));
+            ch.data->SetNameTitle("data", (info.process + " in " + info.channel).c_str());
+        }
+    }
 
-	int totalBins = 0;
+    // Central values and per-channel totals.
+    size_t i = 0;
+    for (auto const& [key, info] : snm) {
+        auto& proc = processes[i++];
+        auto& ch = channels[info.channel];
+        proc.norm = info.norm->getVal();
+        if (shapeDir && info.obs.getSize() == 1) {
+            auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
+            auto const& shape = *info.pdf;
+            if (saveWithUncertainties_ && typeid(shape) == typeid(CMSHistFuncWrapper) &&
+                x.getBinning().isUniform() && !x.getBinning().isParameterized() &&
+                x.getMax() - x.getMin() == x.getBins() && !runtimedef::get("FAST_VERTICAL_MORPH")) {
+                auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
+                if (wrapper.canUseBinCache(x)) proc.wrapper = &wrapper;
+            }
+            TH1 *hist = shape.createHistogram("", x, info.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
+            int const bins = hist->GetNbinsX();
+            for (int b = 1; b <= bins; ++b) hist->SetBinError(b, 0);
+            hist->SetNameTitle(info.process.c_str(), (info.process + " in " + info.channel).c_str());
+            hist->Scale(proc.norm / hist->Integral("width"));
+            hist->SetDirectory(ch.dir);
+            proc.shape = hist;
+            if (saveWithUncertainties_) proc.squared = emptyCopy(hist);
+            if (!ch.covariance) {
+                ch.covariance = std::make_unique<TH2F>("total_covar", "Covariance signal+background", bins, 0, bins, bins, 0, bins);
+                ch.covariance->SetDirectory(nullptr);
+                ch.covariance->GetXaxis()->SetTitle("Bin number");
+                ch.covariance->GetYaxis()->SetTitle("Bin number");
+                ch.covariance->GetZaxis()->SetTitle(Form("covar (%s)", hist->GetYaxis()->GetTitle()));
+            }
+        }
+        auto add = [&](Sum& sum, const char *name, const char *title) {
+            sum.norm = sum.filled ? sum.norm + proc.norm : proc.norm;
+            sum.filled = true;
+            if (!proc.shape) return;
+            if (sum.shape) {
+                sum.shape->Add(proc.shape);
+            } else {
+                sum.shape = static_cast<TH1 *>(proc.shape->Clone());
+                sum.shape->SetNameTitle(name, Form(title, info.channel.c_str()));
+                sum.shape->SetDirectory(ch.dir);
+                if (saveWithUncertainties_) sum.squared = emptyCopy(proc.shape);
+            }
+        };
+        add(ch.total, "total", "Total signal+background in %s");
+        if (info.signal) add(ch.signal, "total_signal", "Total signal in %s");
+        else add(ch.background, "total_background", "Total background in %s");
+    }
 
-	for (IH h = totByCh.begin(), eh = totByCh.end(); h != eh; ++h)
-	{
-		totalBins += h->second->GetNbinsX();
-	}
-	if (totalBins == 0)
-		totalBins = 1; // cover the case, where there is only a counting experiment without a "fake" shape, which is essentially just 1 bin.
+    // Only --saveOverallShapes needs a concatenated histogram. Its two
+    // square matrices can be much larger than all channel matrices together.
+    std::unique_ptr<TH1D> total, signal, background, widths, m1, m3;
+    std::unique_ptr<TH2D> covariance, m2;
+    std::unique_ptr<TGraphAsymmErrors> observed;
+    std::vector<TString> labels;
+    int nbins = 0;
+    if (shapeDir && saveOverallShapes_) {
+        for (auto& [name, ch] : channels) {
+            ch.offset = nbins;
+            if (ch.total.shape) nbins += ch.total.shape->GetNbinsX();
+        }
+        if (!nbins) nbins = 1; // counting experiment
+        auto makeHist = [nbins](const char *name, const char *title) {
+            auto hist = std::make_unique<TH1D>(name, title, nbins, 0, nbins);
+            hist->SetDirectory(nullptr);
+            return hist;
+        };
+        total = makeHist("total_overall", "signal+background");
+        widths = makeHist("total_bin_width", "Bin widths");
+        background = makeHist("total_background", "Total background");
+        signal = makeHist("total_signal", "Total signal");
+        auto observedHist = makeHist("total_data", "Total data");
+        if (saveWithUncertainties_) {
+            auto makeMatrix = [nbins](const char *name, const char *title) {
+                auto hist = std::make_unique<TH2D>(name, title, nbins, 0, nbins, nbins, 0, nbins);
+                hist->SetDirectory(nullptr);
+                hist->GetXaxis()->SetTitle("Bin number");
+                hist->GetYaxis()->SetTitle("Bin number");
+                return hist;
+            };
+            covariance = makeMatrix("overall_total_covar", "Covariance signal+background");
+            m1 = makeHist("overall_total_M1", "total M1 = 1/N sum(xi)");
+            m3 = makeHist("overall_total_M3", "total M3 = 1/N sum((xi-E[x])^3)");
+            m1->GetXaxis()->SetTitle("Bin number");
+            m3->GetXaxis()->SetTitle("Bin number");
+            m2 = makeMatrix("overall_total_M2", "total M2 = 1/N sum( (xi-E[xi])(xj-E[xj])");
+        }
+        labels.resize(nbins + 1);
+        for (auto const& [name, ch] : channels) {
+            if (!ch.total.shape) continue;
+            for (int b = 1; b <= ch.total.shape->GetNbinsX(); ++b) {
+                int k = ch.offset + b;
+                labels[k] = Form("%s_%d", name.c_str(), b - 1);
+                for (auto *hist : {total.get(), widths.get(), signal.get(), background.get(), observedHist.get()})
+                    hist->GetXaxis()->SetBinLabel(k, labels[k]);
+                total->SetBinContent(k, ch.total.shape->GetBinContent(b));
+                widths->SetBinContent(k, static_cast<float>(ch.total.shape->GetBinWidth(b)));
+                double x, y;
+                ch.data->GetPoint(b - 1, x, y);
+                observedHist->SetBinContent(k, y);
+                if (ch.signal.shape) signal->SetBinContent(k, ch.signal.shape->GetBinContent(b));
+                if (ch.background.shape) background->SetBinContent(k, ch.background.shape->GetBinContent(b));
+                if (covariance) {
+                    for (auto *matrix : {covariance.get(), m2.get()}) {
+                        matrix->GetXaxis()->SetBinLabel(k, labels[k]);
+                        matrix->GetYaxis()->SetBinLabel(k, labels[k]);
+                    }
+                    m1->GetXaxis()->SetBinLabel(k, labels[k]);
+                    m3->GetXaxis()->SetBinLabel(k, labels[k]);
+                }
+            }
+        }
+        observed.reset(utils::makeDataGraph(observedHist.get()));
+        observed->SetNameTitle("total_data", "Total data");
+    }
 
-	// Total covariance
-	TH2D *totOverall2Covar = new TH2D("overall_total_covar", "Covariance signal+background", totalBins, 0, totalBins, totalBins, 0, totalBins);
-	totOverall2Covar->GetXaxis()->SetTitle("Bin number");
-	totOverall2Covar->GetYaxis()->SetTitle("Bin number");
-	totOverall2Covar->SetDirectory(0);
+    if (saveWithUncertainties_) {
+        int const ntoys = numToysForShapes_;
+        if (verbose > 0) CombineLogger::instance().log("FitDiagnostics.cc", __LINE__, std::string(Form("Generating toy data for evaluating per-bin uncertainties and covariances with post-fit nuisance parameters with %d toys", ntoys)), __func__);
+        sampler.generate(ntoys);
+        std::unique_ptr<RooArgSet> params(pdf->getParameters(obs));
+        for (auto& [name, ch] : channels) {
+            if (!ch.total.shape) continue;
+            for (auto *sum : {&ch.total, &ch.signal, &ch.background})
+                if (sum->shape) sum->toy = emptyCopy(sum->shape);
+            ch.values.resize(ch.total.shape->GetNbinsX() + 1);
+            ch.deltas.resize(ch.values.size());
+        }
 
-	// Need to keep track of 3 summed quantities to properly compute mean, covariance and 3rd moments 
-	TH1D *totM1 = new TH1D("overall_total_M1","total M1 = 1/N sum(xi)",totalBins, 0, totalBins); totM1->GetXaxis()->SetTitle("Bin number"); 
-	TH1D *totM3 = new TH1D("overall_total_M3","total M3 = 1/N sum((xi-E[x])^3)",totalBins, 0, totalBins); totM3->GetXaxis()->SetTitle("Bin number"); 	
-	TH2D *totM2 = new TH2D("overall_total_M2","total M2 = 1/N sum( (xi-E[xi])(xj-E[xj])",totalBins, 0, totalBins, totalBins, 0, totalBins); totM2->GetXaxis()->SetTitle("Bin number"); totM2->GetYaxis()->SetTitle("Bin number"); 
-	totM1->SetDirectory(0); totM2->SetDirectory(0); totM3->SetDirectory(0);
+        // Both matrices are symmetric. One measures deviations from the
+        // nominal histogram, the other from the sample mean.
+        auto fillPair = [&](int b, int j, double cov, double product) {
+            covariance->Fill(labels[b], labels[j], cov);
+            m2->Fill(labels[b], labels[j], product);
+            if (b != j) {
+                covariance->Fill(labels[j], labels[b], cov);
+                m2->Fill(labels[j], labels[b], product);
+            }
+        };
+        for (int t = 0; t < ntoys; ++t) {
+            for (auto& [name, ch] : channels) {
+                for (auto *sum : {&ch.total, &ch.signal, &ch.background}) {
+                    sum->delta = 0;
+                    if (sum->toy) sum->toy->Reset();
+                }
+            }
+            params->assignValueOnly(sampler.get(t));
+            i = 0;
+            for (auto const& [key, info] : snm) {
+                auto& proc = processes[i++];
+                auto& ch = channels.at(info.channel);
+                auto& part = info.signal ? ch.signal : ch.background;
+                double norm = info.norm->getVal();
+                double delta = norm - proc.norm;
+                proc.sum2 += std::pow(delta, 2);
+                ch.total.delta += delta;
+                part.delta += delta;
+                if (!proc.shape) continue;
 
+                auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
+                auto const& shape = *info.pdf;
+                std::unique_ptr<TH1> hist;
+                // For fixed unit bins the autoMCStats wrapper already holds
+                // the values at the bin centers, including the bin shifts.
+                if (auto wrapper = proc.wrapper) {
+                    wrapper->updateCache();
+                    hist.reset(x.createHistogram(shape.GetName()));
+                    for (int b = 1; b <= hist->GetNbinsX(); ++b) {
+                        double value = wrapper->cache().GetAt(hist->GetBinCenter(b));
+                        if (!std::isfinite(value) || RooAbsReal::numEvalErrors()) {
+                            hist.reset();
+                            break;
+                        }
+                        hist->SetBinContent(b, value);
+                    }
+                }
+                if (!hist)
+                    hist.reset(shape.createHistogram(shape.GetName(), x, info.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+                hist->Scale(norm / hist->Integral("width"));
+                for (int b = 1; b <= proc.shape->GetNbinsX(); ++b)
+                    proc.squared->AddBinContent(b, std::pow(hist->GetBinContent(b) - proc.shape->GetBinContent(b), 2));
+                ch.total.toy->Add(hist.get());
+                part.toy->Add(hist.get());
+            }
 
-	// Total background
-	TH1D *totOverall = new TH1D("total_overall", "signal+background", totalBins, 0, totalBins);
-	totOverall->SetDirectory(0);
-	TH1D *wdtOverall = new TH1D("total_bin_width", "Bin widths", totalBins, 0, totalBins);
-	wdtOverall->SetDirectory(0);
-	TH1D *bkgOverall = new TH1D("total_background", "Total background", totalBins, 0, totalBins);
-	bkgOverall->SetDirectory(0);
-	TH1D *sigOverall = new TH1D("total_signal", "Total signal", totalBins, 0, totalBins);
-	sigOverall->SetDirectory(0);
-	TH1D *datOverallHist = new TH1D("total_data", "Total data", totalBins, 0, totalBins);
-	datOverallHist->SetDirectory(0);
+            for (auto& [name, ch] : channels) {
+                for (auto *sum : {&ch.total, &ch.signal, &ch.background}) {
+                    sum->sum2 += std::pow(sum->delta, 2);
+                    if (!sum->shape) continue;
+                    for (int b = 1; b <= sum->shape->GetNbinsX(); ++b) {
+                        double value = sum->toy->GetBinContent(b);
+                        double delta = value - sum->shape->GetBinContent(b);
+                        sum->squared->AddBinContent(b, std::pow(delta, 2));
+                        if (sum == &ch.total) {
+                            ch.values[b] = value;
+                            ch.deltas[b] = delta;
+                        }
+                    }
+                }
+                for (int b = 1; b < int(ch.values.size()); ++b) {
+                    if (covariance) {
+                        m1->Fill(labels[ch.offset + b], ch.values[b]);
+                        m3->Fill(labels[ch.offset + b], std::pow(ch.values[b], 3));
+                    }
+                    for (int j = 1; j <= b; ++j) {
+                        double cov = ch.deltas[j] * ch.deltas[b];
+                        auto& mat = *ch.covariance;
+                        mat.AddBinContent(mat.GetBin(b, j), cov);
+                        if (b != j) mat.AddBinContent(mat.GetBin(j, b), cov);
+                        if (covariance) fillPair(ch.offset + b, ch.offset + j, cov, ch.values[j] * ch.values[b]);
+                    }
+                }
+            }
+            if (!covariance) continue;
+            // Cross-channel terms, in channel and bin order.
+            for (auto h = channels.begin(); h != channels.end(); ++h) {
+                auto const& a = h->second;
+                for (auto k = channels.begin(); k != h; ++k) {
+                    auto const& z = k->second;
+                    for (int b = 1; b < int(a.values.size()); ++b)
+                        for (int j = 1; j < int(z.values.size()); ++j)
+                            fillPair(a.offset + b, z.offset + j, z.deltas[j] * a.deltas[b], a.values[b] * z.values[j]);
+                }
+            }
+        }
 
-	int iBinOverall = 1;
-	// Map to hold info on bins across channels
-	std::map<TString, int> binMap;
-	for (IH h = totByCh.begin(), eh = totByCh.end(); h != eh; ++h)
-	{
-		for (int iBin = 0; iBin < h->second->GetNbinsX(); iBin++, iBinOverall++)
-		{
-			TString label = Form("%s_%d", h->first.c_str(), iBin);
-			binMap[label] = iBinOverall;
-			totOverall->GetXaxis()->SetBinLabel(iBinOverall, label);
-			totOverall->SetBinContent(iBinOverall, h->second->GetBinContent(iBin + 1));
-			wdtOverall->GetXaxis()->SetBinLabel(iBinOverall, label);
-			wdtOverall->SetBinContent(iBinOverall, widthByCh[h->first]->GetBinContent(iBin + 1));
+        auto errors = [ntoys](TH1 *hist, TH1 *squared, TH1 *overall, int offset) {
+            for (int b = 1; b <= hist->GetNbinsX(); ++b) {
+                double error = std::sqrt(squared->GetBinContent(b) / ntoys);
+                hist->SetBinError(b, error);
+                if (overall) overall->SetBinError(offset + b, error);
+            }
+        };
+        for (auto& proc : processes) {
+            proc.sum2 = std::sqrt(proc.sum2 / ntoys);
+            if (proc.shape) errors(proc.shape, proc.squared.get(), nullptr, 0);
+        }
+        for (auto& [name, ch] : channels) {
+            auto finish = [&](Sum& sum, TH1 *overall) {
+                sum.sum2 = std::sqrt(sum.sum2 / ntoys);
+                if (sum.shape) errors(sum.shape, sum.squared.get(), overall, ch.offset);
+            };
+            finish(ch.total, total.get());
+            finish(ch.signal, signal.get());
+            finish(ch.background, background.get());
+            if (!ch.covariance) continue;
+            auto& mat = *ch.covariance;
+            for (int b = 1; b <= mat.GetNbinsX(); ++b)
+                for (int j = 1; j <= mat.GetNbinsY(); ++j)
+                    mat.SetBinContent(b, j, mat.GetBinContent(b, j) / ntoys);
+        }
+        if (covariance) {
+            // Normalize the first moments before using them in every row.
+            // Each raw second moment is then needed only once.
+            for (int b = 1; b <= nbins; ++b)
+                m1->SetBinContent(b, m1->GetBinContent(b) / ntoys);
+            for (int b = 1; b <= nbins; ++b) {
+                double mean = m1->GetBinContent(b);
+                double second = m2->GetBinContent(b, b) / ntoys;
+                double third = m3->GetBinContent(b) / ntoys;
+                for (int j = 1; j <= nbins; ++j) {
+                    covariance->SetBinContent(b, j, covariance->GetBinContent(b, j) / ntoys);
+                    m2->SetBinContent(b, j, m2->GetBinContent(b, j) / ntoys - mean * m1->GetBinContent(j));
+                }
+                m3->SetBinContent(b, third + 2 * std::pow(mean, 3) - 3 * mean * second);
+            }
+        }
+        params->assignValueOnly(sampler.centralValues());
+    }
 
-			datOverallHist->GetXaxis()->SetBinLabel(iBinOverall, label);
-			double x, y;
-			datByCh[h->first]->GetPoint(iBin, x, y);
-			datOverallHist->SetBinContent(iBinOverall, y);
-
-			sigOverall->GetXaxis()->SetBinLabel(iBinOverall, label);
-			// For signal have to deal with empty channels
-			std::map<std::string, TH1 *>::iterator iH = sigByCh.find(h->first);
-			if (iH != sigByCh.end())
-			{
-				sigOverall->SetBinContent(iBinOverall, iH->second->GetBinContent(iBin + 1));
-			}
-
-			bkgOverall->GetXaxis()->SetBinLabel(iBinOverall, label);
-			bkgOverall->SetBinContent(iBinOverall, bkgByCh[h->first]->GetBinContent(iBin + 1));
-
-			totOverall2Covar->GetXaxis()->SetBinLabel(iBinOverall, label);
-			totOverall2Covar->GetYaxis()->SetBinLabel(iBinOverall, label);
-
-			totM1->GetXaxis()->SetBinLabel(iBinOverall, label);
-			totM3->GetXaxis()->SetBinLabel(iBinOverall, label);
-			totM2->GetXaxis()->SetBinLabel(iBinOverall, label);
-			totM2->GetYaxis()->SetBinLabel(iBinOverall, label);
-		}
-	}
-
-	TGraphAsymmErrors *datOverall = utils::makeDataGraph(datOverallHist);
-	datOverall->SetNameTitle("total_data", "Total data");
-	delete datOverallHist;
-
-	if (saveWithUncertainties_)
-	{
-		int ntoys = numToysForShapes_;
-
-		if (verbose > 0) CombineLogger::instance().log("FitDiagnostics.cc",__LINE__,std::string(Form("Generating toy data for evaluating per-bin uncertainties and covariances with post-fit nuisance parameters with %d toys", ntoys)), __func__);
-
-		sampler.generate(ntoys);
-		std::unique_ptr<RooArgSet> params(pdf->getParameters(obs));
-		// prepare histograms for running sums
-		std::map<std::string, TH1 *> totByCh1, sigByCh1, bkgByCh1;
-		for (IH h = totByCh.begin(), eh = totByCh.end(); h != eh; ++h)
-			totByCh1[h->first] = (TH1 *)h->second->Clone();
-		for (IH h = sigByCh.begin(), eh = sigByCh.end(); h != eh; ++h)
-			sigByCh1[h->first] = (TH1 *)h->second->Clone();
-		for (IH h = bkgByCh.begin(), eh = bkgByCh.end(); h != eh; ++h)
-			bkgByCh1[h->first] = (TH1 *)h->second->Clone();
-		for (int t = 0; t < ntoys; ++t)
-		{
-			// zero out partial sums
-			for (IH h = totByCh1.begin(), eh = totByCh1.end(); h != eh; ++h)
-				h->second->Reset(), diff_tot[h->first] = 0.0;
-			for (IH h = sigByCh1.begin(), eh = sigByCh1.end(); h != eh; ++h)
-				h->second->Reset(), diff_sig[h->first] = 0.0;
-			for (IH h = bkgByCh1.begin(), eh = bkgByCh1.end(); h != eh; ++h)
-				h->second->Reset(), diff_bkg[h->first] = 0.0;
-			for (auto chname : channel_names)
-				diff_tot[chname] = 0.0, diff_sig[chname] = 0.0, diff_bkg[chname] = 0.0;
-			// randomize numbers
-			params->assignValueOnly(sampler.get(t));
-			for (pair = bg, i = 0; pair != ed; ++pair, ++i)
-			{
-				// add up deviations in numbers for each channel
-				sumx2[i] += std::pow(pair->second.norm->getVal() - vals[i], 2);
-				diff_tot[pair->second.channel] += (pair->second.norm->getVal() - vals[i]);
-				pair->second.signal ? diff_sig[pair->second.channel] += (pair->second.norm->getVal() - vals[i]) : diff_bkg[pair->second.channel] += (pair->second.norm->getVal() - vals[i]);
-				if (saveShapes_ && pair->second.obs.getSize() == 1)
-				{
-					// and also deviations in the shapes
-					RooRealVar *x = (RooRealVar *)pair->second.obs.at(0);
-					// Each autoMCStats wrapper already holds the bin values indexed
-					// by the observable. For fixed unit bins we need no projection.
-					auto const& shape = *pair->second.pdf;
-					std::unique_ptr<TH1> hist;
-					if (auto wrapper = wrappers[i]) {
-						wrapper->updateCache();
-						hist.reset(x->createHistogram(shape.GetName()));
-						for (int b = 1; b <= hist->GetNbinsX(); ++b) {
-							double value = wrapper->cache().GetAt(hist->GetBinCenter(b));
-							if (!std::isfinite(value) || RooAbsReal::numEvalErrors()) {
-								hist.reset();
-								break;
-							}
-							hist->SetBinContent(b, value);
-						}
-					}
-					if (!hist) {
-						hist.reset(shape.createHistogram(shape.GetName(), *x,
-						    pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
-					}
-					hist->Scale(pair->second.norm->getVal() / hist->Integral("width"));
-					for (int b = 1; b <= bins[i]; ++b)
-					{
-						shapes2[i]->AddBinContent(b, std::pow(hist->GetBinContent(b) - shapes[i]->GetBinContent(b), 2));
-					}
-					// and cumulate in the total for this toy as well
-					totByCh1[pair->second.channel]->Add(&*hist);
-					(sig[i] ? sigByCh1 : bkgByCh1)[pair->second.channel]->Add(&*hist);
-				}
-			}
-			// now add up the deviations within channels in this toy 
-			for (IH h = totByCh1.begin(), eh = totByCh1.end(); h != eh; ++h)
-			{
-				TH1 *target = totByCh2[h->first], *reference = totByCh[h->first];
-				TH2 *targetCovar = totByCh2Covar[h->first];
-
-
-				for (int b = 1, nb = target->GetNbinsX(); b <= nb; ++b)
-				{
-					double deltaBi = h->second->GetBinContent(b) - reference->GetBinContent(b);
-
-					target->AddBinContent(b, std::pow(deltaBi, 2));
-
-					int binX = b - 1;
-					TString xLabel = Form("%s_%d", h->first.c_str(), binX);
-					
-					// Fill also the overall histogram contents 
-					double Xi = h->second->GetBinContent(b);
-					totM1->Fill(xLabel,Xi);
-					totM3->Fill(xLabel,std::pow(Xi,3));
-					// ----------------------
-					for (int bj = 1; bj <= b; bj++)
-					{
-						int binY = bj - 1;
-						TString yLabel = Form("%s_%d", h->first.c_str(), binY);
-						
-						double Xj = h->second->GetBinContent(bj);
-						double deltaBj = Xj - reference->GetBinContent(bj);
-
-						targetCovar->AddBinContent(targetCovar->GetBin(b, bj), deltaBj * deltaBi); // covariance
-						totOverall2Covar->Fill(xLabel, yLabel, deltaBj * deltaBi);
-						totM2->Fill(xLabel,yLabel,Xj*Xi);
-
-
-						if (b != bj)
-						{
-							targetCovar->AddBinContent(targetCovar->GetBin(bj, b), deltaBj * deltaBi); // covariance
-							totOverall2Covar->Fill(yLabel, xLabel, deltaBj * deltaBi);
-							totM2->Fill(yLabel,xLabel,Xj*Xi);
-						}
-					}
-				}
-			}
-			// deviations across channels in this toy
-			if (saveOverallShapes_)
-			{
-				for (IH h = totByCh1.begin(), eh = totByCh1.end(); h != eh; ++h)
-				{
-					TH1 *reference = totByCh[h->first];
-					for (IH h2 = totByCh1.begin(); h2 != h; ++h2)
-					{
-						TH1 *reference2 = totByCh[h2->first];
-						for (int b = 1, nb = reference->GetNbinsX(); b <= nb; ++b)
-						{
-							double Xi      = h->second->GetBinContent(b);
-							double deltaBi = Xi - reference->GetBinContent(b);
-							int binX = b - 1;
-							TString xLabel = Form("%s_%d", h->first.c_str(), binX);
-							for (int bj = 1, nb2 = reference2->GetNbinsX(); bj <= nb2; ++bj)
-							{
-								int binY = bj - 1;
-								double Xj      = h2->second->GetBinContent(bj); 
-								double deltaBj = Xj - reference2->GetBinContent(bj);
-								TString yLabel = Form("%s_%d", h2->first.c_str(), binY);
-								totOverall2Covar->Fill(xLabel, yLabel, deltaBj * deltaBi);
-								totOverall2Covar->Fill(yLabel, xLabel, deltaBj * deltaBi);
-
-								totM2->Fill(xLabel, yLabel, Xi * Xj);
-								totM2->Fill(yLabel, xLabel, Xi * Xj);
-							}
-						}
-					}
-				}
-			}
-			for (IH h = sigByCh1.begin(), eh = sigByCh1.end(); h != eh; ++h)
-			{
-				TH1 *target = sigByCh2[h->first], *reference = sigByCh[h->first];
-				for (int b = 1, nb = target->GetNbinsX(); b <= nb; ++b)
-				{
-					target->AddBinContent(b, std::pow(h->second->GetBinContent(b) - reference->GetBinContent(b), 2));
-				}
-			}
-			for (IH h = bkgByCh1.begin(), eh = bkgByCh1.end(); h != eh; ++h)
-			{
-				TH1 *target = bkgByCh2[h->first], *reference = bkgByCh[h->first];
-				for (int b = 1, nb = target->GetNbinsX(); b <= nb; ++b)
-				{
-					target->AddBinContent(b, std::pow(h->second->GetBinContent(b) - reference->GetBinContent(b), 2));
-				}
-			}
-			// Add diffs to sumx2 -- all in same loop since channels should match
-			for (std::map<std::string, double>::const_iterator it = diff_tot.begin(), et = diff_tot.end(); it != et; ++it)
-			{
-				(t == 0) ? sumx2_tot[it->first] = std::pow(diff_tot[it->first], 2) : sumx2_tot[it->first] += std::pow(diff_tot[it->first], 2);
-				(t == 0) ? sumx2_sig[it->first] = std::pow(diff_sig[it->first], 2) : sumx2_sig[it->first] += std::pow(diff_sig[it->first], 2);
-				(t == 0) ? sumx2_bkg[it->first] = std::pow(diff_bkg[it->first], 2) : sumx2_bkg[it->first] += std::pow(diff_bkg[it->first], 2);
-			}
-		} // end of the toy loop
-		// now take square roots and such
-		for (pair = bg, i = 0; pair != ed; ++pair, ++i)
-		{
-			sumx2[i] = sqrt(sumx2[i] / ntoys);
-			if (shapes2[i])
-			{
-				for (int b = 1; b <= bins[i]; ++b)
-				{
-					shapes[i]->SetBinError(b, std::sqrt(shapes2[i]->GetBinContent(b) / ntoys));
-				}
-				delete shapes2[i];
-				shapes2[i] = 0;
-			}
-		}
-
-		for (std::map<std::string, double>::const_iterator it = sumx2_tot.begin(), iend = sumx2_tot.end(); it != iend; ++it)
-		{
-			sumx2_tot[it->first] = sqrt(sumx2_tot[it->first] / ntoys);
-			sumx2_sig[it->first] = sqrt(sumx2_sig[it->first] / ntoys);
-			sumx2_bkg[it->first] = sqrt(sumx2_bkg[it->first] / ntoys);
-		}
-
-		// and the same for the total histograms
-		for (IH h = totByCh.begin(), eh = totByCh.end(); h != eh; ++h)
-		{
-			TH1 *sum2 = totByCh2[h->first];
-			for (int b = 1, nb = sum2->GetNbinsX(); b <= nb; ++b)
-			{
-				TString xLabel = Form("%s_%d", h->first.c_str(), b - 1);
-				totOverall->SetBinError(binMap[xLabel], std::sqrt(sum2->GetBinContent(b) / ntoys));
-				h->second->SetBinError(b, std::sqrt(sum2->GetBinContent(b) / ntoys));
-			}
-			delete sum2;
-			delete totByCh1[h->first];
-		}
-		// same for covariance matrix 
-		// First clone three moments 
-		TH1D *m1Clone = (TH1D*) totM1->Clone(); m1Clone->SetName("m1Clone");
-		TH2D *m2Clone = (TH2D*) totM2->Clone(); m2Clone->SetName("m1Clone");
-		TH1D *m3Clone = (TH1D*) totM3->Clone(); m3Clone->SetName("m1Clone");
-
-		for (int b = 1, nb = totOverall2Covar->GetNbinsX(); b <= nb; ++b)
-		{
-
-			double m1 = m1Clone->GetBinContent(b)   / ntoys; // X
-			double m2 = m2Clone->GetBinContent(b,b) / ntoys; // X^2
-			double m3 = m3Clone->GetBinContent(b)   / ntoys; // X^3
-
-			// Determine the central moments as needed 
-			for (int bj = 1, nbj = totOverall2Covar->GetNbinsY(); bj <= nbj; ++bj)
-			{
-				totOverall2Covar->SetBinContent(b, bj, (totOverall2Covar->GetBinContent(b, bj) / ntoys));
-				double m2_ij =  m2Clone->GetBinContent(b,bj) / ntoys;
-				double m1_j  =  m1Clone->GetBinContent(bj)   / ntoys; 
-				totM2->SetBinContent(b,bj, m2_ij - m1*m1_j);
-			}
-			
-			// this should be set after setting the covariance above 
-			totM1->SetBinContent(b, m1);
-			totM3->SetBinContent(b, m3 + 2*std::pow(m1,3) - 3*m1*m2);
-		}
-		delete m1Clone;
-		delete m2Clone;
-		delete m3Clone;
-		
-		for (IH2 h = totByCh2Covar.begin(), eh = totByCh2Covar.end(); h != eh; ++h)
-		{
-			TH2 *covar2 = h->second;
-			for (int b = 1, nb = covar2->GetNbinsX(); b <= nb; ++b)
-			{
-				for (int bj = 1, nbj = covar2->GetNbinsY(); bj <= nbj; ++bj)
-				{
-					h->second->SetBinContent(b, bj, (covar2->GetBinContent(b, bj) / ntoys));
-				}
-			}
-		}
-		
-
-		for (IH h = sigByCh.begin(), eh = sigByCh.end(); h != eh; ++h)
-		{
-			TH1 *sum2 = sigByCh2[h->first];
-			for (int b = 1, nb = sum2->GetNbinsX(); b <= nb; ++b)
-			{
-				h->second->SetBinError(b, std::sqrt(sum2->GetBinContent(b) / ntoys));
-				TString xLabel = Form("%s_%d", h->first.c_str(), b - 1);
-				sigOverall->SetBinError(binMap[xLabel], std::sqrt(sum2->GetBinContent(b) / ntoys));
-			}
-			delete sum2;
-			delete sigByCh1[h->first];
-		}
-		for (IH h = bkgByCh.begin(), eh = bkgByCh.end(); h != eh; ++h)
-		{
-			TH1 *sum2 = bkgByCh2[h->first];
-			for (int b = 1, nb = sum2->GetNbinsX(); b <= nb; ++b)
-			{
-				h->second->SetBinError(b, std::sqrt(sum2->GetBinContent(b) / ntoys));
-				TString xLabel = Form("%s_%d", h->first.c_str(), b - 1);
-				bkgOverall->SetBinError(binMap[xLabel], std::sqrt(sum2->GetBinContent(b) / ntoys));
-			}
-			delete sum2;
-			delete bkgByCh1[h->first];
-		}
-		totByCh1.clear();
-		totByCh2.clear();
-		sigByCh1.clear();
-		sigByCh2.clear();
-		bkgByCh1.clear();
-		bkgByCh2.clear();
-		totByCh2.clear();
-		// finally reset parameters
-		params->assignValueOnly(sampler.centralValues());
-	}
-
-	for (IG h = datByCh.begin(), eh = datByCh.end(); h != eh; ++h)
-	{
-		shapesByChannel[h->first]->WriteTObject(h->second);
-	}
-	for (pair = bg, i = 0; pair != ed; ++pair, ++i)
-	{
-		RooRealVar *val = new RooRealVar((oldNormNames_ ? pair->first : pair->second.channel + "/" + pair->second.process).c_str(), "", vals[i]);
-		val->setError(sumx2[i]);
-		out.addOwned(*val);
-		if (shapes[i])
-			shapesByChannel[pair->second.channel]->WriteTObject(shapes[i]);
-	}
-
-	for (std::map<std::string, double>::const_iterator isum = norm_tot.begin(), iend = norm_tot.end(); isum != iend; ++isum)
-	{
-		RooRealVar *norm_tot_val = new RooRealVar((isum->first + "/total").c_str(), "", norm_tot[isum->first]);
-		RooRealVar *norm_sig_val = new RooRealVar((isum->first + "/total_signal").c_str(), "", norm_sig[isum->first]);
-		RooRealVar *norm_bkg_val = new RooRealVar((isum->first + "/total_background").c_str(), "", norm_bkg[isum->first]);
-		norm_tot_val->setError(sumx2_tot[isum->first]);
-		norm_sig_val->setError(sumx2_sig[isum->first]);
-		norm_bkg_val->setError(sumx2_bkg[isum->first]);
-		out.addOwned(*norm_tot_val);
-		out.addOwned(*norm_sig_val);
-		out.addOwned(*norm_bkg_val);
-	}
-
-	if (fOut)
-	{
-		fOut->WriteTObject(&out, (std::string("norm") + postfix).c_str());
-		for (IH h = totByCh.begin(), eh = totByCh.end(); h != eh; ++h)
-		{
-			shapesByChannel[h->first]->WriteTObject(h->second);
-		}
-		for (IH h = sigByCh.begin(), eh = sigByCh.end(); h != eh; ++h)
-		{
-			shapesByChannel[h->first]->WriteTObject(h->second);
-		}
-		for (IH h = bkgByCh.begin(), eh = bkgByCh.end(); h != eh; ++h)
-		{
-			shapesByChannel[h->first]->WriteTObject(h->second);
-		}
-		for (IH2 h = totByCh2Covar.begin(), eh = totByCh2Covar.end(); h != eh; ++h)
-		{
-			shapesByChannel[h->first]->WriteTObject(h->second);
-		}
-		// Save total shapes or clean up if not keeping
-		if (saveShapes_)
-			shapeDir->cd();
-
-		if (saveShapes_ && saveOverallShapes_)
-		{
-			wdtOverall->Write();
-			totOverall->Write();
-			sigOverall->Write();
-			datOverall->Write();
-			bkgOverall->Write();
-		}
-		else
-		{
-			delete totOverall;
-			delete sigOverall;
-			delete datOverall;
-			delete bkgOverall;
-		}
-		if (saveWithUncertainties_ && saveOverallShapes_)
-		{
-			totOverall2Covar->Write();
-			totM1->Write();
-			totM2->Write();
-			totM3->Write();
-
-		}
-		else
-		{
-			delete totOverall2Covar;
-			delete totM1;
-			delete totM2;
-			delete totM3; 
-		}
-	}
+    auto addNorm = [&](std::string const& name, double value, double error) {
+        auto *var = new RooRealVar(name.c_str(), "", value);
+        var->setError(error);
+        out.addOwned(*var);
+    };
+    for (auto const& [name, ch] : channels)
+        if (ch.data) ch.dir->WriteTObject(ch.data.get());
+    i = 0;
+    for (auto const& [key, info] : snm) {
+        auto const& proc = processes[i++];
+        addNorm(oldNormNames_ ? key : info.channel + "/" + info.process, proc.norm, proc.sum2);
+        if (proc.shape) channels.at(info.channel).dir->WriteTObject(proc.shape);
+    }
+    for (auto const& [name, ch] : channels) {
+        addNorm(name + "/total", ch.total.norm, ch.total.sum2);
+        addNorm(name + "/total_signal", ch.signal.norm, ch.signal.sum2);
+        addNorm(name + "/total_background", ch.background.norm, ch.background.sum2);
+    }
+    if (!fOut) return;
+    fOut->WriteTObject(&out, ("norm" + postfix).c_str());
+    if (!shapeDir) return;
+    for (auto part : {&Channel::total, &Channel::signal, &Channel::background}) {
+        for (auto const& [name, ch] : channels)
+            if (auto *hist = (ch.*part).shape) ch.dir->WriteTObject(hist);
+    }
+    for (auto const& [name, ch] : channels)
+        if (ch.covariance) ch.dir->WriteTObject(ch.covariance.get());
+    shapeDir->cd();
+    if (total) {
+        widths->Write();
+        total->Write();
+        signal->Write();
+        observed->Write();
+        background->Write();
+    }
+    if (covariance) {
+        covariance->Write();
+        m1->Write();
+        m2->Write();
+        m3->Write();
+    }
 }
 
 
