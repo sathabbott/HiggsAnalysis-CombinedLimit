@@ -3,6 +3,7 @@
 #include "../interface/AsymptoticLimits.h"
 #include "../interface/CMSHistFuncWrapper.h"
 #include "../interface/RooSimultaneousOpt.h"
+#include "../interface/SimpleGaussianConstraint.h"
 #include <RooProdPdf.h>
 #include <RooRealSumPdf.h>
 #include <RooWorkspace.h>
@@ -135,12 +136,26 @@ public:
                 return;
             }
         }
+        if (changed_.empty()) return;
+        // The analytic bin fit changes the constraints together. Keep each
+        // constraint's fast log cache, but defer its enclosing products.
+        for (auto *arg : w->components()) {
+            if (typeid(*arg) != typeid(SimpleGaussianConstraint) ||
+                !static_cast<SimpleGaussianConstraint*>(arg)->getX().getAttribute("forBarlowBeeston")) continue;
+            for (auto *client : arg->valueClients()) {
+                if (typeid(*client) == typeid(RooProdPdf) && !collect(client, w)) {
+                    changed_.clear();
+                    return;
+                }
+            }
+        }
         for (auto *arg : changed_) arg->setOperMode(RooAbsArg::ADirty, false);
     }
     ~AutoMCStatsSentry() {
         for (auto *arg : changed_) arg->setOperMode(RooAbsArg::Auto);
         for (auto *arg : changed_)
-            if (typeid(*arg) == typeid(CMSHistErrorPropagator)) arg->setValueDirty();
+            if (typeid(*arg) == typeid(CMSHistErrorPropagator) || typeid(*arg) == typeid(RooProdPdf))
+                arg->setValueDirty();
     }
     AutoMCStatsSentry(const AutoMCStatsSentry&) = delete;
     AutoMCStatsSentry& operator=(const AutoMCStatsSentry&) = delete;
