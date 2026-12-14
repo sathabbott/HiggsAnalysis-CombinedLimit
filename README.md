@@ -47,10 +47,15 @@ datasets and PDFs, even when multiple cards use the same names.
 Run `python3 test/test_shape_builder.py` in the Combine environment
 to check this with two small cards.
 
-The `HiggsCouplings_ICHEP12` entry points keep their original names
-and instances. Five models share their implementations with
+The `HiggsCouplings_ICHEP12` and `HiggsCouplingsLOSM` entry points keep
+their original names and instances. Five ICHEP12 models and the two
+LOSM models with the `XG` parameter share implementations with
 `HiggsBenchmarkModels`. Wheels built with `setup.py` now include this
 subpackage, `tool_base` and `util`.
+
+The photon and gluon loop functions in `RooScaleLOSM` keep their names
+when RooFit clones them for import into a workspace. Run
+`python3 test/test_losm.py` to check all four functions.
 
 `AsymptoticLimits`, `Significance`, `MultiDimFit`, `FitDiagnostics` and
 `GoodnessOfFit` evaluate the `autoMCStats` process wrappers and products
