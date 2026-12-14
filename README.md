@@ -12,6 +12,10 @@ It uses the usual recursive import when an input is missing, a name is
 already in use or detailed import tracing is enabled. The wrappers remain
 available for prefit and postfit shapes.
 
+`MultiDimFit` records the scan coordinates and `deltaNLL` in the
+`limit` tree. The unused `limit` field now starts at zero. Older
+executables could write an uninitialized value there.
+
 ### Official documentation
 
 All documentation, including installation instructions, is hosted at
