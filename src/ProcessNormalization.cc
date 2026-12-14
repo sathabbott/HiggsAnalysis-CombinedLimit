@@ -3,8 +3,7 @@
 #include "../interface/CombineMathFuncs.h"
 
 #include <cmath>
-#include <cassert>
-#include <cstdio>
+#include <iostream>
 
 ProcessNormalization::ProcessNormalization(const char *name, const char *title, double nominal) :
         RooAbsReal(name,title),
@@ -36,6 +35,7 @@ void ProcessNormalization::addLogNormal(double kappa, RooAbsReal &theta) {
     if (kappa != 0.0 && kappa != 1.0) {
         logKappa_.push_back(std::log(kappa));
         thetaList_.add(theta);
+        setValueDirty();
     }
 }
 
@@ -45,46 +45,30 @@ void ProcessNormalization::addAsymmLogNormal(double kappaLo, double kappaHi, Roo
     } else {
         logAsymmKappa_.push_back(std::make_pair(std::log(kappaLo), std::log(kappaHi)));
         asymmThetaList_.add(theta);
+        setValueDirty();
     }
 }
 
 void ProcessNormalization::addOtherFactor(RooAbsReal &factor) {
     otherFactorList_.add(factor);
+    setValueDirty();
 }
 
-void ProcessNormalization::fillAsymmKappaVecs() const
-{
-    if (logAsymmKappaLow_.size() != logAsymmKappa_.size()) {
-       logAsymmKappaLow_.reserve(logAsymmKappa_.size());
-       logAsymmKappaLow_.reserve(logAsymmKappa_.size());
-       for (auto [lo, hi] : logAsymmKappa_) {
-          logAsymmKappaLow_.push_back(lo);
-          logAsymmKappaHigh_.push_back(hi);
-       }
-    }
-}
-
-Double_t ProcessNormalization::evaluate() const
-{
-    thetaListVec_.resize(thetaList_.size());
-    asymmThetaListVec_.resize(asymmThetaList_.size());
-    otherFactorListVec_.resize(otherFactorList_.size());
-    for (std::size_t i = 0; i < thetaList_.size(); ++i) {
-        thetaListVec_[i] = static_cast<RooAbsReal const&>(thetaList_[i]).getVal();
-    }
+Double_t ProcessNormalization::evaluate() const {
+    // Keep the same order as MathFuncs::processNormalization, reading the
+    // proxies and both sides of each asymmetric uncertainty directly.
+    double logVal = 0.;
+    for (std::size_t i = 0; i < thetaList_.size(); ++i)
+        logVal += static_cast<RooAbsReal const&>(thetaList_[i]).getVal() * logKappa_[i];
     for (std::size_t i = 0; i < asymmThetaList_.size(); ++i) {
-        asymmThetaListVec_[i] = static_cast<RooAbsReal const&>(asymmThetaList_[i]).getVal();
+        double x = static_cast<RooAbsReal const&>(asymmThetaList_[i]).getVal();
+        auto const& [lo, hi] = logAsymmKappa_[i];
+        logVal += x * RooFit::Detail::MathFuncs::logKappaForX(x, lo, hi);
     }
-    for (std::size_t i = 0; i < otherFactorList_.size(); ++i) {
-        otherFactorListVec_[i] = static_cast<RooAbsReal const&>(otherFactorList_[i]).getVal();
-    }
-
-    fillAsymmKappaVecs();
-    return RooFit::Detail::MathFuncs::processNormalization(nominalValue_,
-            thetaList_.size(), asymmThetaList_.size(), otherFactorList_.size(),
-            thetaListVec_.data(), logKappa_.data(), asymmThetaListVec_.data(),
-            logAsymmKappaLow_.data(), logAsymmKappaHigh_.data(),
-            otherFactorListVec_.data());
+    double norm = nominalValue_ * std::exp(logVal);
+    for (auto *factor : otherFactorList_)
+        norm *= static_cast<RooAbsReal const&>(*factor).getVal();
+    return norm;
 }
 
 void ProcessNormalization::dump() const {

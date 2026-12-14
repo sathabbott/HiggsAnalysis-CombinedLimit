@@ -7,11 +7,17 @@ This branch starts from v10.1.0. Use the usual installation and command
 line. The reference build uses CMSSW_14_1_0_pre4 and ROOT 6.30/07.
 
 Build Combine and its C++ clients together in a fresh area. The
-temporary state of `CMSHistSum` and `CMSHistErrorPropagator` is
-smaller, so binaries compiled against the original headers need
-rebuilding. The ROOT class versions and stored fields are unchanged.
+temporary state of `CMSHistSum`, `CMSHistErrorPropagator` and
+`ProcessNormalization` is smaller, so binaries compiled against the
+original headers need rebuilding. The ROOT class versions and stored
+fields are unchanged.
 The analytic Barlow–Beeston calculation reads the data, yields and bin
 errors directly and stores only the fitted shifts before updating RooFit.
+
+`ProcessNormalization` reads each factor and its coefficients directly.
+If you change the nominal yield or add a factor after evaluating the
+rate, the next call uses the updated values. Run
+`python3 test/test_process_normalization.py` to check this inside a product.
 
 The datacard parser checks active signal and background processes in
 one pass. It expands wildcard rate parameters in process and channel

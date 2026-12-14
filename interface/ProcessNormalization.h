@@ -22,7 +22,7 @@ class ProcessNormalization : public RooAbsReal {
 
       TObject * clone(const char *newname) const override { return new ProcessNormalization(*this, newname); }
 
-      void setNominalValue(double nominal) { nominalValue_ = nominal; }
+      void setNominalValue(double nominal) { nominalValue_ = nominal; setValueDirty(); }
       void addLogNormal(double kappa, RooAbsReal &theta) ;
       void addAsymmLogNormal(double kappaLo, double kappaHi, RooAbsReal &theta) ;
       void addOtherFactor(RooAbsReal &factor) ;
@@ -39,8 +39,6 @@ class ProcessNormalization : public RooAbsReal {
         Double_t evaluate() const override;
 
     private:
-        void fillAsymmKappaVecs() const;
-
         // ---- PERSISTENT ----
         double nominalValue_;                         
         std::vector<double> logKappa_; // Logarithm of symmetric kappas
@@ -48,11 +46,6 @@ class ProcessNormalization : public RooAbsReal {
         std::vector<std::pair<double,double> > logAsymmKappa_; // Logarithm of asymmetric kappas (low, high)
         RooListProxy asymmThetaList_;                           // List of nuisances for asymmetric kappas
         RooListProxy otherFactorList_;     // Other multiplicative terms 
-        mutable std::vector<double> thetaListVec_; //! Don't serialize me
-        mutable std::vector<double> asymmThetaListVec_; //! Don't serialize me
-        mutable std::vector<double> otherFactorListVec_; //! Don't serialize me
-        mutable std::vector<double> logAsymmKappaLow_; //! Don't serialize me
-        mutable std::vector<double> logAsymmKappaHigh_; //! Don't serialize me
 
   ClassDefOverride(ProcessNormalization,1) // Process normalization interpolator 
 };
