@@ -264,21 +264,8 @@ cacheutils::CachingPdf::CachingPdf(RooAbsReal *pdf, const RooArgSet *obs)
 }
 
 cacheutils::CachingPdf::CachingPdf(const CachingPdf &other)
-    : obs_(other.obs_),
-      pdfOriginal_(other.pdfOriginal_),
-      pdfPieces_(),
-      pdf_((runtimedef::get("CACHINGPDF_NOCLONE") &&
-            other.pdfOriginal_->getAttribute("CachingPdf_NoClone"))
-               ? pdfOriginal_
-               : (runtimedef::get("CACHINGPDF_NOCHEAPCLONE")
-                      ? utils::fullCloneFunc(pdfOriginal_, pdfPieces_)
-                      : utils::fullCloneFunc(pdfOriginal_, *obs_, pdfPieces_))),
-      cache_(*pdf_, *obs_),
-      includeZeroWeights_(other.includeZeroWeights_) {
-  if (runtimedef::get("CACHINGPDF_DIRECT") ||
-      other.pdfOriginal_->getAttribute("CachingPdf_Direct")) {
-    cache_.setDirectMode(true);
-  }
+    : CachingPdf(other.pdfOriginal_, other.obs_) {
+  includeZeroWeights_ = other.includeZeroWeights_;
 }
 
 cacheutils::CachingPdf::~CachingPdf() 
