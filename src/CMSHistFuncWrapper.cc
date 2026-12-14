@@ -72,7 +72,10 @@ void CMSHistFuncWrapper::updateCache() const {
 }
 
 bool CMSHistFuncWrapper::canUseBinCache(RooRealVar const& x) const {
-  if (&x_.arg() != &x) return false;
+  if (typeid(*this) != typeid(CMSHistFuncWrapper) || typeid(x) != typeid(RooRealVar) ||
+      &x_.arg() != &x || operMode() == AClean || CMSHistFunc::enable_fast_vertical_ ||
+      !x.getBinning().isUniform() || x.getBinning().isParameterized() ||
+      x.getMax() - x.getMin() != x.getBins()) return false;
   updateCache(); // link the parameters of every process that contributes to the shifts
   if (sentry_.dependsOn(x)) return false;
   for (auto *func : perr_->funcList()) {

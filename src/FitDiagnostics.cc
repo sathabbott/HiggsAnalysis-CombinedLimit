@@ -654,11 +654,8 @@ void FitDiagnostics::getShapesAndNorms(RooAbsPdf *pdf, const RooArgSet &obs, std
 
 namespace {
 CMSHistFuncWrapper const* cachedShape(RooAbsReal const& shape, RooRealVar const& x) {
-    if (typeid(shape) != typeid(CMSHistFuncWrapper) || !x.getBinning().isUniform() ||
-        x.getBinning().isParameterized() || x.getMax() - x.getMin() != x.getBins() ||
-        runtimedef::get("FAST_VERTICAL_MORPH")) return nullptr;
-    auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
-    return wrapper.canUseBinCache(x) ? &wrapper : nullptr;
+    auto* wrapper = dynamic_cast<CMSHistFuncWrapper const*>(&shape);
+    return wrapper && wrapper->canUseBinCache(x) ? wrapper : nullptr;
 }
 
 std::unique_ptr<TH1> sampleShape(RooAbsReal const& shape, RooRealVar& x, char const *name, bool isfunc,

@@ -32,6 +32,8 @@ the bin values that `autoMCStats` computed for each process. It does this
 for fixed unit-width bins whose contents are independent of the observable.
 It keeps the RooFit projection for other shapes, external morphs and
 `FAST_VERTICAL_MORPH`. The central histogram still comes from RooFit.
+The [CombineHarvester performance branch](https://github.com/sathabbott/CombineHarvester/tree/codex/combine-performance)
+uses the same eligibility check in `GetShape` and `GetShapeWithUncertainty`.
 
 Use `--saveShapes --saveWithUncertainties` for per-channel covariance
 matrices. Only `--saveOverallShapes --saveWithUncertainties` allocates

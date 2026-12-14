@@ -147,6 +147,7 @@ class CMSHistFunc : public RooAbsReal {
   RooAbsReal const& getXVar() const;
 
   static void EnableFastVertical();
+  friend class CMSHistFuncWrapper;
   friend class CMSHistV<CMSHistFunc>;
   friend class CMSHistSum;
 
