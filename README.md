@@ -10,6 +10,8 @@ Build Combine and its C++ clients together in a fresh area. The
 temporary state of `CMSHistSum` and `CMSHistErrorPropagator` is
 smaller, so binaries compiled against the original headers need
 rebuilding. The ROOT class versions and stored fields are unchanged.
+The analytic Barlow–Beeston calculation reads the data, yields and bin
+errors directly and stores only the fitted shifts before updating RooFit.
 
 The datacard parser checks active signal and background processes in
 one pass. It expands wildcard rate parameters in process and channel

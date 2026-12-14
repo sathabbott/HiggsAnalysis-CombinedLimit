@@ -55,21 +55,20 @@ struct AutoMCStats {
   static void run(Hist const& hist) {
     auto& bb = hist.bb_;
     if (!bb.init) return;
-    RooAbsArg::setDirtyInhibit(true);
     const unsigned n = bb.use.size();
-    for (unsigned j = 0; j < n; ++j) {
-      unsigned i = bb.use[j];
-      bb.dat[j] = hist.data_[i];
-      bb.valsum[j] = hist.valsum_[i] * hist.cache_.GetWidth(i);
-      bb.toterr[j] = hist.toterr_[i] * hist.cache_.GetWidth(i);
-    }
     #pragma GCC ivdep
     for (unsigned j = 0; j < n; ++j) {
-      double b = bb.toterr[j] + bb.valsum[j] / bb.toterr[j] - bb.gobs[j];
-      double c = bb.valsum[j] - bb.dat[j] - (bb.valsum[j] / bb.toterr[j]) * bb.gobs[j];
+      const unsigned i = bb.use[j];
+      const double width = hist.cache_.GetWidth(i);
+      const double value = hist.valsum_[i] * width;
+      const double error = hist.toterr_[i] * width;
+      const double ratio = value / error;
+      double b = error + ratio - bb.gobs[j];
+      double c = value - hist.data_[i] - ratio * bb.gobs[j];
       double root = -0.5 * (b + std::copysign(1.0, b) * std::sqrt(b * b - 4. * c));
       bb.res[j] = std::max(root, c / root);
     }
+    RooAbsArg::setDirtyInhibit(true);
     for (unsigned j = 0; j < n; ++j) {
       if (hist.toterr_[bb.use[j]] > 0.) bb.push_res[j]->setVal(bb.res[j]);
     }
@@ -158,7 +157,7 @@ struct AutoMCStats {
       std::sort(clients.begin(), clients.end(), std::less<RooAbsArg*>{});
       clients.erase(std::unique(clients.begin(), clients.end()), clients.end());
     }
-    for (auto* v : {&bb.dat, &bb.valsum, &bb.toterr, &bb.res}) v->resize(bb.use.size());
+    bb.res.resize(bb.use.size());
     bb.init = enabled;
   }
 

@@ -20,9 +20,6 @@ private:
   struct BarlowBeeston {
     bool init = false;
     std::vector<unsigned> use;
-    std::vector<double> dat;
-    std::vector<double> valsum;
-    std::vector<double> toterr;
     std::vector<double> res;
     std::vector<double> gobs;
     std::vector<RooAbsArg*> dirty_prop;
