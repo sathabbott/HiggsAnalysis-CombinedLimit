@@ -12,6 +12,12 @@ It uses the usual recursive import when an input is missing, a name is
 already in use or detailed import tracing is enabled. The wrappers remain
 available for prefit and postfit shapes.
 
+If you build several datacards in one Python process, create a
+`ShapeBuilder` for each card. Each builder now keeps its own shapes,
+datasets and PDFs, even when multiple cards use the same names.
+Run `python3 test/test_shape_builder.py` in the Combine environment
+to check this with two small cards.
+
 `AsymptoticLimits` evaluates the `autoMCStats` process wrappers on
 demand during a fit. It keeps the usual RooFit notifications if it
 finds a custom function or an external client in that part of the

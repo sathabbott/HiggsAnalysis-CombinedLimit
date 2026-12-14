@@ -76,6 +76,11 @@ class ShapeBuilder(ModelBuilder):
         self.extraImports = []
         self.norm_rename_map = {}
         self._fileCache = FileCache(self.options.baseDir)
+        # Names are local to one datacard, as are the ROOT objects they refer to.
+        self._shapes = {}
+        self._pdfs = {}
+        self._shapeData = {}
+        self._shapePdfs = {}
 
     ## ------------------------------------------
     ## -------- ModelBuilder interface ----------
@@ -117,7 +122,7 @@ class ShapeBuilder(ModelBuilder):
             sigcoeffs = []
             binconstraints = ROOT.RooArgList()
             bbb_args = None
-            channelBinParFlag = b in list(self.DC.binParFlags.keys())
+            channelBinParFlag = b in self.DC.binParFlags
             if channelBinParFlag:
                 print("Channel %s will use autoMCStats with settings: event-threshold=%g, include-signal=%i, hist-mode=%i" % ((b,) + self.DC.binParFlags[b]))
             for p in self.DC.exp[b].keys():  # so that we get only self.DC.processes contributing to this bin
@@ -480,7 +485,7 @@ class ShapeBuilder(ModelBuilder):
         for ib, b in enumerate(self.DC.bins):
             databins = {}
             bgbins = {}
-            channelBinParFlag = b in list(self.DC.binParFlags.keys())
+            channelBinParFlag = b in self.DC.binParFlags
             for p in [self.options.dataname] + list(self.DC.exp[b].keys()):
                 if len(self.DC.obs) == 0 and p == self.options.dataname:
                     continue
@@ -668,20 +673,15 @@ class ShapeBuilder(ModelBuilder):
     ## -------------------------------------
     ## -------- Low level helpers ----------
     ## -------------------------------------
-    def getShape(self, channel, process, syst="", _cache={}, allowNoSyst=False):
-        if (channel, process, syst) in _cache:
+    def getShape(self, channel, process, syst="", _cache=None, allowNoSyst=False):
+        if _cache is None:
+            _cache = self._shapes
+        key = (channel, process, syst)
+        if key in _cache:
             if self.options.verbose > 2:
-                print(
-                    "recyling (%s,%s,%s) -> %s\n"
-                    % (
-                        channel,
-                        process,
-                        syst,
-                        _cache[(channel, process, syst)].GetName(),
-                    )
-                )
-            return _cache[(channel, process, syst)]
-        postFix = "Sig" if (process in self.DC.isSignal and self.DC.isSignal[process]) else "Bkg"
+                print("recyling (%s,%s,%s) -> %s\n" % (channel, process, syst, _cache[key].GetName()))
+            return _cache[key]
+        postFix = "Sig" if self.DC.isSignal.get(process) else "Bkg"
         bentry = None
         if channel in self.DC.shapeMap:
             bentry = self.DC.shapeMap[channel]
@@ -761,7 +761,7 @@ class ShapeBuilder(ModelBuilder):
                     ret = ret.getCurrentPdf().Clone(ret.GetName())
                 if self.options.optimizeMHDependency and ret.InheritsFrom("RooAbsReal"):
                     ret = self.optimizeMHDependency(ret, self.wsp)
-                _cache[(channel, process, syst)] = ret
+                _cache[key] = ret
                 if not syst:
                     normname = "%s_norm" % (oname)
                     norm = self.wsp.arg(normname)
@@ -811,7 +811,7 @@ class ShapeBuilder(ModelBuilder):
                     "__WEIGHT__",
                 )
                 rds.var = oname
-                _cache[(channel, process, syst)] = rds
+                _cache[key] = rds
                 if self.options.verbose > 2:
                     print("import (%s,%s) -> %s\n" % (finalNames[0], wname, rds.GetName()))
                 return rds
@@ -854,14 +854,16 @@ class ShapeBuilder(ModelBuilder):
             ret.SetName("shape%s_%s_%s%s" % (postFix, process, channel, "_" + syst if syst else ""))
             if self.options.verbose > 2:
                 print("import (%s,%s) -> %s\n" % (finalNames[0], objname, ret.GetName()))
-            _cache[(channel, process, syst)] = ret
+            _cache[key] = ret
             return ret
 
-    def getData(self, channel, process, syst="", _cache={}):
+    def getData(self, channel, process, syst="", _cache=None):
         return self.shape2Data(self.getShape(channel, process, syst), channel, process)
 
-    def getPdf(self, channel, process, _cache={}):
-        postFix = "Sig" if (process in self.DC.isSignal and self.DC.isSignal[process]) else "Bkg"
+    def getPdf(self, channel, process, _cache=None):
+        if _cache is None:
+            _cache = self._pdfs
+        postFix = "Sig" if self.DC.isSignal.get(process) else "Bkg"
         if (channel, process) in _cache:
             return _cache[(channel, process)]
         shapeNominal = self.getShape(channel, process)
@@ -870,7 +872,7 @@ class ShapeBuilder(ModelBuilder):
             return nominalPdf  # no point morphing a fake shape
         morphs = []
         shapeAlgo = None
-        channelBinParFlag = channel in list(self.DC.binParFlags.keys())
+        channelBinParFlag = channel in self.DC.binParFlags
         for syst, nofloat, pdf, args, errline in self.DC.systs:
             if "shape" not in pdf:
                 continue
@@ -886,29 +888,13 @@ class ShapeBuilder(ModelBuilder):
                 errmsg = "ERROR for channel %s, process %s. " % (channel, process)
                 errmsg += "Requesting morphing %s  for systematic %s after having requested %s. " % (pdf, syst, shapeAlgo)
                 raise RuntimeError(errmsg + " One can use only one morphing algorithm for a given shape")
-            if errline[channel][process] != 0:
-                if allowNoSyst and not self.isShapeSystematic(channel, process, syst):
-                    continue
-                systShapeName = syst
-                if (syst, channel, process) in list(self.DC.systematicsShapeMap.keys()):
-                    systShapeName = self.DC.systematicsShapeMap[(syst, channel, process)]
-                shapeUp = self.getShape(channel, process, systShapeName + "Up")
-                shapeDown = self.getShape(channel, process, systShapeName + "Down")
-                if shapeUp.ClassName() != shapeNominal.ClassName() and nominalPdf.ClassName() != "RooParametricHist":
-                    raise RuntimeError("Mismatched shape types for channel %s, process %s, syst %s" % (channel, process, syst))
-                if shapeDown.ClassName() != shapeNominal.ClassName() and nominalPdf.ClassName() != "RooParametricHist":
-                    raise RuntimeError("Mismatched shape types for channel %s, process %s, syst %s" % (channel, process, syst))
-                if self.options.useHistPdf == "always":
-                    morphs.append(
-                        (
-                            syst,
-                            errline[channel][process],
-                            self.shape2Pdf(shapeUp, channel, process),
-                            self.shape2Pdf(shapeDown, channel, process),
-                        )
-                    )
-                else:
-                    morphs.append((syst, errline[channel][process], shapeUp, shapeDown))
+            if allowNoSyst and not self.isShapeSystematic(channel, process, syst):
+                continue
+            shapeUp, shapeDown = self._shapeVariations(channel, process, syst, shapeNominal, nominalPdf)
+            if self.options.useHistPdf == "always":
+                shapeUp = self.shape2Pdf(shapeUp, channel, process)
+                shapeDown = self.shape2Pdf(shapeDown, channel, process)
+            morphs.append((syst, errline[channel][process], shapeUp, shapeDown))
         if len(morphs) == 0:
             if self.options.useHistPdf == "always":
                 return nominalPdf
@@ -1099,19 +1085,25 @@ class ShapeBuilder(ModelBuilder):
             )
         return _cache[(channel, process)]
 
+    def _shapeVariations(self, channel, process, syst, nominal, pdf):
+        name = self.DC.systematicsShapeMap.get((syst, channel, process), syst)
+        up = self.getShape(channel, process, name + "Up")
+        down = self.getShape(channel, process, name + "Down")
+        shapeType = nominal.ClassName()
+        if (up.ClassName() != shapeType or down.ClassName() != shapeType) and pdf.ClassName() != "RooParametricHist":
+            raise RuntimeError("Mismatched shape types for channel %s, process %s, syst %s" % (channel, process, syst))
+        return up, down
+
     def isShapeSystematic(self, channel, process, syst):
-        systShapeName = syst
-        if (syst, channel, process) in list(self.DC.systematicsShapeMap.keys()):
-            systShapeName = self.DC.systematicsShapeMap[(syst, channel, process)]
-        shapeUp = self.getShape(channel, process, systShapeName + "Up", allowNoSyst=True)
-        return shapeUp != None
+        name = self.DC.systematicsShapeMap.get((syst, channel, process), syst)
+        return self.getShape(channel, process, name + "Up", allowNoSyst=True) != None
 
     def getExtraNorm(self, channel, process):
         if channel in self.selfNormBins and self.DC.binParFlags[channel][2] in [2]:
             if self.options.verbose > 1:
                 print("Skipping getExtraNorm for (%s,%s)" % (channel, process))
             return None
-        postFix = "Sig" if (process in self.DC.isSignal and self.DC.isSignal[process]) else "Bkg"
+        postFix = "Sig" if self.DC.isSignal.get(process) else "Bkg"
         terms = []
         shapeNominal = self.getShape(channel, process)
         if shapeNominal == None:
@@ -1144,15 +1136,7 @@ class ShapeBuilder(ModelBuilder):
             if errline[channel][process] != 0:
                 if pdf[-1] == "?" and not self.isShapeSystematic(channel, process, syst):
                     continue
-                systShapeName = syst
-                if (syst, channel, process) in list(self.DC.systematicsShapeMap.keys()):
-                    systShapeName = self.DC.systematicsShapeMap[(syst, channel, process)]
-                shapeUp = self.getShape(channel, process, systShapeName + "Up")
-                shapeDown = self.getShape(channel, process, systShapeName + "Down")
-                if shapeUp.ClassName() != shapeNominal.ClassName() and shapeNominal.ClassName() != "RooParametricHist":
-                    raise RuntimeError("Mismatched shape types for channel %s, process %s, syst %s" % (channel, process, syst))
-                if shapeDown.ClassName() != shapeNominal.ClassName() and shapeNominal.ClassName() != "RooParametricHist":
-                    raise RuntimeError("Mismatched shape types for channel %s, process %s, syst %s" % (channel, process, syst))
+                shapeUp, shapeDown = self._shapeVariations(channel, process, syst, shapeNominal, shapeNominal)
                 kappaUp, kappaDown = 1, 1
                 if shapeNominal.InheritsFrom("TH1"):
                     kappaUp, kappaDown = shapeUp.Integral(), shapeDown.Integral()
@@ -1197,29 +1181,19 @@ class ShapeBuilder(ModelBuilder):
         return terms if terms else None
 
     def rebinH1(self, shape):
-        if self.options.optimizeTemplateBins:
-            rebinh1 = ROOT.TH1F(
-                shape.GetName() + "_rebin",
-                "",
-                self.out.maxbins,
-                0.0,
-                float(self.out.maxbins),
-            )
-            for i in range(1, min(shape.GetNbinsX(), self.out.maxbins) + 1):
-                rebinh1.SetBinContent(i, shape.GetBinContent(i))
-                rebinh1.SetBinError(i, shape.GetBinError(i))
-            rebinh1._original_bins = shape.GetNbinsX()
-        else:
-            shapeNbins = shape.GetNbinsX()
-            rebinh1 = ROOT.TH1F(shape.GetName() + "_rebin", "", shapeNbins, 0.0, float(shapeNbins))
-            for i in range(1, shapeNbins + 1):
-                rebinh1.SetBinContent(i, shape.GetBinContent(i))
-                rebinh1.SetBinError(i, shape.GetBinError(i))
-            rebinh1._original_bins = shapeNbins
+        original = shape.GetNbinsX()
+        bins = self.out.maxbins if self.options.optimizeTemplateBins else original
+        rebinh1 = ROOT.TH1F(shape.GetName() + "_rebin", "", bins, 0.0, float(bins))
+        for i in range(1, min(original, bins) + 1):
+            rebinh1.SetBinContent(i, shape.GetBinContent(i))
+            rebinh1.SetBinError(i, shape.GetBinError(i))
+        rebinh1._original_bins = original
         return rebinh1
 
-    def shape2Data(self, shape, channel, process, _cache={}):
-        postFix = "Sig" if (process in self.DC.isSignal and self.DC.isSignal[process]) else "Bkg"
+    def shape2Data(self, shape, channel, process, _cache=None):
+        if _cache is None:
+            _cache = self._shapeData
+        postFix = "Sig" if self.DC.isSignal.get(process) else "Bkg"
         if shape == None:
             name = "shape%s_%s_%s" % (postFix, channel, process)
             if name not in _cache:
@@ -1254,15 +1228,18 @@ class ShapeBuilder(ModelBuilder):
                 raise RuntimeError("shape2Data not implemented for %s" % shape.ClassName())
         return _cache[shape.GetName()]
 
-    def shape2Pdf(self, shape, channel, process, _cache={}):
-        postFix = "Sig" if (process in self.DC.isSignal and self.DC.isSignal[process]) else "Bkg"
-        channelBinParFlag = channel in list(self.DC.binParFlags.keys())
+    def shape2Pdf(self, shape, channel, process, _cache=None):
+        if _cache is None:
+            _cache = self._shapePdfs
+        postFix = "Sig" if self.DC.isSignal.get(process) else "Bkg"
+        channelBinParFlag = channel in self.DC.binParFlags
         if shape == None:
             name = "shape%s_%s_%s" % (postFix, channel, process)
             if name not in _cache:
                 _cache[name] = ROOT.RooUniform(name, name, ROOT.RooArgSet(self.out.var("CMS_fakeObs")))
             return _cache[name]
-        if shape.GetName() + "Pdf" not in _cache:
+        name = shape.GetName() + "Pdf"
+        if name not in _cache:
             if shape.ClassName().startswith("TH1"):
                 if self.options.useHistPdf == "never":
                     shape = self.rebinH1(shape)
@@ -1287,7 +1264,7 @@ class ShapeBuilder(ModelBuilder):
                             tlist,
                             ROOT.RooArgList(),
                         )
-                    _cache[shape.GetName() + "Pdf"] = rhp
+                    _cache[name] = rhp
                 else:
                     rdh = self.shape2Data(shape, channel, process)
                     rhp = ROOT.RooHistPdf(
@@ -1297,16 +1274,16 @@ class ShapeBuilder(ModelBuilder):
                         rdh,
                     )
                     rhp.rdh = rdh  # so it doesn't get deleted
-                    _cache[shape.GetName() + "Pdf"] = rhp
+                    _cache[name] = rhp
             elif shape.InheritsFrom("RooAbsPdf"):
                 if shape.ClassName() == "RooExtendPdf":
                     raise RuntimeError("Error in channel %s, process %s: pdf %s is a RooExtendPdf, this is not supported" % (channel, process, shape.GetName()))
                 elif shape.ClassName() == "RooAddPdf":
                     self.checkRooAddPdf(channel, process, shape)
-                _cache[shape.GetName() + "Pdf"] = shape
+                _cache[name] = shape
             elif shape.InheritsFrom("RooDataHist"):
                 rhp = ROOT.RooHistPdf("%sPdf" % shape.GetName(), "", shape.get(), shape)
-                _cache[shape.GetName() + "Pdf"] = rhp
+                _cache[name] = rhp
             elif shape.InheritsFrom("RooDataSet"):
                 rkp = ROOT.RooKeysPdf(
                     "%sPdf" % shape.GetName(),
@@ -1316,12 +1293,12 @@ class ShapeBuilder(ModelBuilder):
                     3,
                     1.5,
                 )
-                _cache[shape.GetName() + "Pdf"] = rkp
+                _cache[name] = rkp
             elif shape.InheritsFrom("CMSHistFunc"):
-                _cache[shape.GetName() + "Pdf"] = shape
+                _cache[name] = shape
             else:
                 raise RuntimeError("shape2Pdf not implemented for %s" % shape.ClassName())
-        return _cache[shape.GetName() + "Pdf"]
+        return _cache[name]
 
     def checkRooAddPdf(self, channel, process, pdf):
         coeflist = pdf.coefList()
