@@ -63,6 +63,15 @@ nuisance changes, it resumes at the preceding boundary and adds terms in
 the same order. Horizontal and external morphs and `FAST_VERTICAL_MORPH`
 keep their existing evaluation paths.
 
+With `--use-histsum`, changing only a process rate reuses the shapes
+from the last complete interpolation. External morphs and
+`FAST_VERTICAL_MORPH` still use their own update logic. To compare
+both histogram implementations with a fresh evaluation, run
+the following commands in a built CMSSW environment.
+
+    make -C test/unit testCMSHist.exe
+    test/unit/testCMSHist.exe
+
 With all nuisances frozen, `FitDiagnostics --saveWithUncertainties`
 uses the fixed prefit point for every toy. The nuisance contribution
 to the prefit uncertainty is zero. ROOT may still report that the

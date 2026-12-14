@@ -1,5 +1,6 @@
 #include "../interface/CMSHistSum.h"
 #include "../interface/CMSHistFuncWrapper.h"
+#include <cstring>
 #include <stdexcept>
 #include <vector>
 #include <ostream>
@@ -234,73 +235,73 @@ void CMSHistSum::initialize() const {
 }
 
 void CMSHistSum::updateMorphs() const {
-  // set up pointers ahead of time for quick loop
-  std::vector<CMSExternalMorph*> process_morphs;
-  if (!external_morph_indices_.empty()) process_morphs.resize(compcache_.size());
-  // if any external morphs are dirty, disable fast_mode_
-  for(size_t i=0; i < external_morph_indices_.size(); ++i) {
-    auto* morph = static_cast<CMSExternalMorph*>(external_morphs_.at(i));
-    process_morphs[external_morph_indices_[i]] = morph;
-    if (morph->hasChanged()) {
-      fast_mode_ = 0;
+  // A rate change dirties the same sentry as a shape change. Without
+  // external or incremental morphs the input values fully specify the shapes.
+  bool const reuse = !enable_fast_vertical_ && external_morph_indices_.empty();
+  vertical_prev_vals_.resize(vmorphpars_.size());
+  if (reuse) {
+    bool unchanged = morphs_valid_;
+    morphs_valid_ = false;  // A failed evaluation must force a full rebuild.
+    for (unsigned iv = 0; iv < vmorphpars_.size(); ++iv) {
+      double const x = vmorphpars_[iv]->getVal();
+      double& old = vertical_prev_vals_[iv];
+      unchanged = unchanged && std::memcmp(&x, &old, sizeof(x)) == 0;
+      old = x;
+    }
+    if (unchanged) {
+      morphs_valid_ = true;
+      return;
     }
   }
-  // If we're not in fast mode, need to reset all the compcache_
-  #if HFVERBOSE > 0
+
+  std::vector<CMSExternalMorph*> process_morphs;
+  if (!external_morph_indices_.empty()) process_morphs.resize(compcache_.size());
+  for (size_t i = 0; i < external_morph_indices_.size(); ++i) {
+    auto* morph = static_cast<CMSExternalMorph*>(external_morphs_.at(i));
+    process_morphs[external_morph_indices_[i]] = morph;
+    if (morph->hasChanged()) fast_mode_ = 0;
+  }
+#if HFVERBOSE > 0
   std::cout << "fast_mode_ = " << fast_mode_ << std::endl;
-  #endif
-  for (unsigned ip = 0; ip < compcache_.size(); ++ip) {
-    if (fast_mode_ == 0) {
+#endif
+  if (!fast_mode_) {
+    for (unsigned ip = 0; ip < compcache_.size(); ++ip) {
       compcache_[ip].CopyValues(storage_[process_fields_[ip]]);
       if (!process_morphs.empty() && process_morphs[ip]) {
         auto& extdata = process_morphs[ip]->batchGetBinValues();
-        for(size_t ibin=0; ibin<extdata.size(); ++ibin) {
+        for (size_t ibin = 0; ibin < extdata.size(); ++ibin) {
           compcache_[ip][ibin] *= extdata[ibin];
         }
       }
-      if (vtype_[ip] == CMSHistFunc::VerticalSetting::LogQuadLinear) {
-        compcache_[ip].Log();
-      }
+      if (vtype_[ip] == CMSHistFunc::VerticalSetting::LogQuadLinear) compcache_[ip].Log();
     }
   }
-  int n_morphs = vmorphpars_.size();
 
-  if (vertical_prev_vals_.size() == 0) {
-    vertical_prev_vals_.resize(n_morphs);
-  }
-  // Loop through vmorphs
   for (unsigned iv = 0; iv < vmorphpars_.size(); ++iv) {
-    double x = vmorphpars_[iv]->getVal();
-    if (fast_mode_ == 1 && (x == vertical_prev_vals_[iv])) {
-      #if HFVERBOSE > 0
+    double const x = reuse ? vertical_prev_vals_[iv] : vmorphpars_[iv]->getVal();
+    double const xold = vertical_prev_vals_[iv];
+    if (fast_mode_ && x == xold) {
+#if HFVERBOSE > 0
       std::cout << "Skipping " << vmorphpars_[iv]->GetName() << ", prev = now = " << x << std::endl;
-      #endif
+#endif
       continue;
     }
-    #if HFVERBOSE > 0
-    if (fast_mode_ == 1) {
-      std::cout << "Updating " << vmorphpars_[iv]->GetName() << ", prev =  " << vertical_prev_vals_[iv] << ", now = " << x << std::endl;
-    }
-    #endif
-
-
-    // If in fast made, check if the value has changed since the last eval,
-    // and if it hasn't, skip it
-
-    // For each vmorph need to know the list of processes we apply to
+#if HFVERBOSE > 0
+    if (fast_mode_)
+      std::cout << "Updating " << vmorphpars_[iv]->GetName() << ", prev =  " << xold << ", now = " << x << std::endl;
+#endif
     for (unsigned ip = 0; ip < compcache_.size(); ++ip) {
-      int code = vmorph_fields_[ip * n_morphs + iv];
+      int const code = vmorph_fields_[ip * n_morphs_ + iv];
       if (code == -1) continue;
-      if (fast_mode_ == 1) {
-        double xold = vertical_prev_vals_[iv];
-        compcache_[ip].DiffMeld(storage_[code + 1], storage_[code + 0], 0.5*x, smoothStepFunc(x, ip), 0.5*xold, smoothStepFunc(xold, ip));
+      if (fast_mode_) {
+        compcache_[ip].DiffMeld(storage_[code + 1], storage_[code], 0.5*x, smoothStepFunc(x, ip), 0.5*xold, smoothStepFunc(xold, ip));
       } else {
-        compcache_[ip].Meld(storage_[code + 1], storage_[code + 0], 0.5*x, smoothStepFunc(x, ip));
+        compcache_[ip].Meld(storage_[code + 1], storage_[code], 0.5*x, smoothStepFunc(x, ip));
       }
     }
     vertical_prev_vals_[iv] = x;
   }
-
+  morphs_valid_ = reuse;
   if (enable_fast_vertical_) fast_mode_ = 1;
 }
 

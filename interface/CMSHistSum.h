@@ -120,6 +120,7 @@ public:
   mutable BarlowBeeston bb_; //!
 
   mutable bool initialized_; //! not to be serialized
+  mutable bool morphs_valid_ = false; //! compcache_ matches vertical_prev_vals_
 
   mutable bool analytic_bb_; //! not to be serialized
 
