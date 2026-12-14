@@ -56,6 +56,7 @@
 #include <regex>
 
 #include "../interface/LimitAlgo.h"
+#include "../interface/FitDiagnostics.h"
 #include "../interface/utils.h"
 #include "../interface/CloseCoutSentry.h"
 #include "../interface/RooSimultaneousOpt.h"
@@ -338,8 +339,9 @@ bool Combine::mklimit(RooWorkspace *w, RooStats::ModelConfig *mc_s, RooStats::Mo
   try {
     auto run = [&](LimitAlgo *method, double &value, double &error, const double *estimate) {
         auto const &name = method->name();
+        // RooPlot serializes the graph before run() returns, including its evaluation modes.
         bool fit = name == "AsymptoticLimits" || name == "Significance" || name == "MultiDimFit" ||
-                   name == "FitDiagnostics" || name == "GoodnessOfFit";
+                   name == "GoodnessOfFit" || (name == "FitDiagnostics" && !FitDiagnostics::makesPlots());
         AutoMCStatsSentry modes(fit ? w : nullptr);
         return method->run(w, mc_s, mc_b, data, value, error, estimate);
     };

@@ -58,6 +58,8 @@ of bin constraints on demand during a fit. Combine keeps the usual
 RooFit notifications if it finds a custom function or an external
 client along the affected paths. It restores the original evaluation
 modes after each fit, including a fit used to provide a hint.
+`FitDiagnostics --plots` keeps the original modes throughout the fit
+because it stores the model inside each `RooPlot` while the fit runs.
 
 `CMSHistFunc` keeps a partial sum every eight variations for vertical
 `QuadLinear` interpolation with at least 16 nuisances and 32 bins. When a
