@@ -68,6 +68,11 @@ uses the fixed prefit point for every toy. The nuisance contribution
 to the prefit uncertainty is zero. ROOT may still report that the
 prefit function has no free parameters.
 
+`--savePredictionsPerToy` uses the same cached bins for eligible
+histograms. The three diagnostic trees keep their branch names and
+order. The initial signal-strength error in the background-only
+tree now starts at zero, like the lower and upper error fields.
+
 `MultiDimFit` records the scan coordinates and `deltaNLL` in the
 `limit` tree. Its unused `limit` field now starts at zero. The same
 applies to `limit` and `limitErr` for `GenerateOnly`, which generates

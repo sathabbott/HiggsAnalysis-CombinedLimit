@@ -35,6 +35,7 @@
 
 #include <Math/MinimizerOptions.h>
 
+#include <algorithm>
 #include <iomanip>
 using namespace RooStats;
 
@@ -94,16 +95,16 @@ FitDiagnostics::FitDiagnostics() : FitterAlgoBase("FitDiagnostics specific optio
    ;
 
     // setup a few defaults
-    currentToy_=0; nToys=0; fitStatus_=0; mu_=0; muLoErr_=0; muHiErr_=0; numbadnll_=-1; nll_nll0_=-1; nll_bonly_=-1; nll_sb_=-1;
+    currentToy_=0; nToys=0; fitStatus_=0; mu_=0; muErr_=0; muLoErr_=0; muHiErr_=0; numbadnll_=-1; nll_nll0_=-1; nll_bonly_=-1; nll_sb_=-1;
     overallBins_=0; overallNorms_=0,overallNuis_=0,overallCons_=0;
 }
 
 FitDiagnostics::~FitDiagnostics(){
    // delete the Arrays used to fill the trees;
-   delete globalObservables_;
-   delete nuisanceParameters_;
-   delete processNormalizations_;
-   delete processNormalizationsShapes_;
+   delete[] globalObservables_;
+   delete[] nuisanceParameters_;
+   delete[] processNormalizations_;
+   delete[] processNormalizationsShapes_;
 }
 
 void FitDiagnostics::setToyNumber(const int iToy){
@@ -157,6 +158,17 @@ bool FitDiagnostics::runSpecific(RooWorkspace *w, RooStats::ModelConfig *mc_s, R
 	}
   }
 
+  auto savePredictions = [&](const char *name) {
+      if (!savePredictionsPerToy_ || !t_prefit_) return;
+      RooArgSet norms;
+      norms.setName(name);
+      getNormalizationsSimple(mc_s->GetPdf(), *mc_s->GetObservables(), norms);
+      setNormsFitResultTrees(&norms, processNormalizations_);
+      std::map<std::string, ShapeAndNorm> shapes;
+      getShapesAndNorms(mc_s->GetPdf(), *mc_s->GetObservables(), shapes, "");
+      setShapesFitResultTrees(shapes, processNormalizationsShapes_);
+  };
+
   RooRealVar *r = dynamic_cast<RooRealVar *>(mc_s->GetParametersOfInterest()->first());
   TCanvas *c1 = 0;
   if (makePlots_) {
@@ -190,16 +202,7 @@ bool FitDiagnostics::runSpecific(RooWorkspace *w, RooStats::ModelConfig *mc_s, R
 	  setFitResultTrees(mc_s->GetNuisanceParameters(),nuisanceParameters_);
 	  setFitResultTrees(mc_s->GetGlobalObservables(),globalObservables_);
       }
-      if (savePredictionsPerToy_){
-	   RooArgSet *norms = new RooArgSet();
-	   norms->setName("norm_prefit");
-	   getNormalizationsSimple(mc_s->GetPdf(), *mc_s->GetObservables(), *norms);
-	   setNormsFitResultTrees(norms,processNormalizations_);
-	   std::map<std::string,ShapeAndNorm> snm;
-	   getShapesAndNorms(mc_s->GetPdf(),*mc_s->GetObservables(), snm, "");
-	   setShapesFitResultTrees(snm,processNormalizationsShapes_);
-	   delete norms;
-      }
+      savePredictions("norm_prefit");
       w->loadSnapshot("clean");
       r->setVal(preFitValue_);
       RooCategory dummyCat("dummyCat", "");
@@ -319,16 +322,7 @@ bool FitDiagnostics::runSpecific(RooWorkspace *w, RooStats::ModelConfig *mc_s, R
               if (fitOut.get() && currentToy_< 1) fitOut->WriteTObject(*it, (std::string((*it)->GetName())+"_fit_b").c_str());
           }
       }
-      if (savePredictionsPerToy_){
-          RooArgSet *norms = new RooArgSet();
-          norms->setName("norm_fit_b");
-          getNormalizationsSimple(mc_s->GetPdf(), *mc_s->GetObservables(), *norms);
-          setNormsFitResultTrees(norms,processNormalizations_);
-          std::map<std::string,ShapeAndNorm> snm;
-          getShapesAndNorms(mc_s->GetPdf(),*mc_s->GetObservables(), snm, "");
-          setShapesFitResultTrees(snm,processNormalizationsShapes_);
-          delete norms;
-      }
+      savePredictions("norm_fit_b");
       if (saveNormalizations_) {
           RooArgSet *norms = new RooArgSet();
           norms->setName("norm_fit_b");
@@ -448,16 +442,7 @@ bool FitDiagnostics::runSpecific(RooWorkspace *w, RooStats::ModelConfig *mc_s, R
           }
       }
 
-      if (savePredictionsPerToy_) {
-          RooArgSet *norms = new RooArgSet();
-          norms->setName("norm_fit_s");
-          getNormalizationsSimple(mc_s->GetPdf(), *mc_s->GetObservables(), *norms);
-          setNormsFitResultTrees(norms,processNormalizations_);
-	  std::map<std::string,ShapeAndNorm> snm;
-	  getShapesAndNorms(mc_s->GetPdf(),*mc_s->GetObservables(), snm, "");
-          setShapesFitResultTrees(snm,processNormalizationsShapes_);
-	  delete norms;
-      }
+      savePredictions("norm_fit_s");
       if (saveNormalizations_) {
           RooArgSet *norms = new RooArgSet();
           norms->setName("norm_fit_s");
@@ -560,16 +545,14 @@ bool FitDiagnostics::runSpecific(RooWorkspace *w, RooStats::ModelConfig *mc_s, R
 }
 
 void FitDiagnostics::getNormalizationsSimple(RooAbsPdf *pdf, const RooArgSet &obs, RooArgSet &out) {
-    std::map<std::string,ShapeAndNorm> snm;
-    getShapesAndNorms(pdf,obs, snm, "");
-    std::map<std::string,ShapeAndNorm>::const_iterator bg = snm.begin(), ed = snm.end(), pair; int i;
-    for (pair = bg, i = 0; pair != ed; ++pair, ++i) {
-        RooRealVar *val = new RooRealVar((oldNormNames_ ? pair->first : pair->second.channel+"/"+pair->second.process).c_str(), "",pair->second.norm->getVal());
-        // val->setError(sumx2[i]);
-        out.addOwned(*val); 
+    std::map<std::string, ShapeAndNorm> shapes;
+    getShapesAndNorms(pdf, obs, shapes, "");
+    for (auto const& [key, info] : shapes) {
+        auto name = oldNormNames_ ? key : info.channel + "/" + info.process;
+        out.addOwned(*new RooRealVar(name.c_str(), "", info.norm->getVal()));
     }
-    return;
 }
+
 void FitDiagnostics::getShapesAndNorms(RooAbsPdf *pdf, const RooArgSet &obs, std::map<std::string,ShapeAndNorm> &out, const std::string &channel) {
     RooSimultaneous *sim = dynamic_cast<RooSimultaneous *>(pdf);
     if (sim != 0) {
@@ -669,6 +652,38 @@ void FitDiagnostics::getShapesAndNorms(RooAbsPdf *pdf, const RooArgSet &obs, std
     }
 }
 
+namespace {
+CMSHistFuncWrapper const* cachedShape(RooAbsReal const& shape, RooRealVar const& x) {
+    if (typeid(shape) != typeid(CMSHistFuncWrapper) || !x.getBinning().isUniform() ||
+        x.getBinning().isParameterized() || x.getMax() - x.getMin() != x.getBins() ||
+        runtimedef::get("FAST_VERTICAL_MORPH")) return nullptr;
+    auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
+    return wrapper.canUseBinCache(x) ? &wrapper : nullptr;
+}
+
+std::unique_ptr<TH1> sampleShape(RooAbsReal const& shape, RooRealVar& x, char const *name, bool isfunc,
+                                 CMSHistFuncWrapper const *wrapper) {
+    std::unique_ptr<TH1> hist;
+    // For fixed unit bins the autoMCStats wrapper already holds
+    // the values at the bin centers, including the bin shifts.
+    if (wrapper) {
+        wrapper->updateCache();
+        hist.reset(x.createHistogram(name));
+        for (int b = 1; b <= hist->GetNbinsX(); ++b) {
+            double value = wrapper->cache().GetAt(hist->GetBinCenter(b));
+            if (!std::isfinite(value) || RooAbsReal::numEvalErrors()) {
+                hist.reset();
+                break;
+            }
+            hist->SetBinContent(b, value);
+        }
+    }
+    if (!hist)
+        hist.reset(shape.createHistogram(name, x, isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+    return hist;
+}
+}
+
 void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, RooArgSet &out, NuisanceSampler &sampler, TDirectory *fOut, const std::string &postfix, RooAbsData &data)
 {
     std::map<std::string, ShapeAndNorm> snm;
@@ -728,12 +743,7 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
         if (shapeDir && info.obs.getSize() == 1) {
             auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
             auto const& shape = *info.pdf;
-            if (saveWithUncertainties_ && typeid(shape) == typeid(CMSHistFuncWrapper) &&
-                x.getBinning().isUniform() && !x.getBinning().isParameterized() &&
-                x.getMax() - x.getMin() == x.getBins() && !runtimedef::get("FAST_VERTICAL_MORPH")) {
-                auto const& wrapper = static_cast<CMSHistFuncWrapper const&>(shape);
-                if (wrapper.canUseBinCache(x)) proc.wrapper = &wrapper;
-            }
+            if (saveWithUncertainties_) proc.wrapper = cachedShape(shape, x);
             TH1 *hist = shape.createHistogram("", x, info.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
             int const bins = hist->GetNbinsX();
             for (int b = 1; b <= bins; ++b) hist->SetBinError(b, 0);
@@ -880,23 +890,7 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
 
                 auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
                 auto const& shape = *info.pdf;
-                std::unique_ptr<TH1> hist;
-                // For fixed unit bins the autoMCStats wrapper already holds
-                // the values at the bin centers, including the bin shifts.
-                if (auto wrapper = proc.wrapper) {
-                    wrapper->updateCache();
-                    hist.reset(x.createHistogram(shape.GetName()));
-                    for (int b = 1; b <= hist->GetNbinsX(); ++b) {
-                        double value = wrapper->cache().GetAt(hist->GetBinCenter(b));
-                        if (!std::isfinite(value) || RooAbsReal::numEvalErrors()) {
-                            hist.reset();
-                            break;
-                        }
-                        hist->SetBinContent(b, value);
-                    }
-                }
-                if (!hist)
-                    hist.reset(shape.createHistogram(shape.GetName(), x, info.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+                auto hist = sampleShape(shape, x, shape.GetName(), info.isfunc, proc.wrapper);
                 hist->Scale(norm / hist->Integral("width"));
                 for (int b = 1; b <= proc.shape->GetNbinsX(); ++b)
                     proc.squared->AddBinContent(b, std::pow(hist->GetBinContent(b) - proc.shape->GetBinContent(b), 2));
@@ -1033,200 +1027,101 @@ void FitDiagnostics::getNormalizations(RooAbsPdf *pdf, const RooArgSet &obs, Roo
 }
 
 
-//void FitDiagnostics::setFitResultTrees(const RooArgSet *args, std::vector<double> *vals){
-void FitDiagnostics::setFitResultTrees(const RooArgSet *args, double * vals){
-	
-	 int count=0;
-	 
-         for (RooAbsArg *a : *args) {
-                 RooRealVar *rrv = dynamic_cast<RooRealVar *>(a);        
-		 //std::string name = rrv->GetName();
-		 vals[count]=rrv->getVal();
-		 count++;
-         }
-	 return;
+void FitDiagnostics::setFitResultTrees(const RooArgSet *args, double *vals) {
+    if (!vals) return;
+    for (auto *arg : *args) *vals++ = static_cast<RooRealVar *>(arg)->getVal();
 }
 
-void FitDiagnostics::setShapesFitResultTrees(std::map<std::string,ShapeAndNorm> &snm, double * vals){
-    int iBinOverall = 1;	
-    std::map<std::string,ShapeAndNorm>::const_iterator bg = snm.begin(), ed = snm.end(), pair; int i;
-    for (pair = bg, i = 0; pair != ed; ++pair, ++i) {  
-        if (pair->second.obs.getSize() == 1) {
-            RooRealVar *x = (RooRealVar*)pair->second.obs.at(0);
-            TH1* hist = pair->second.pdf->createHistogram(Form("%d",iBinOverall), *x, pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
-            hist->Scale(pair->second.norm->getVal() / hist->Integral("width"));
-	    for (int iBin = 1; iBin <= hist->GetNbinsX(); iBin++){
-		vals[iBinOverall-1] = hist->GetBinContent(iBin);
-		iBinOverall++;
-	    }
-	    delete hist;
-	}
+void FitDiagnostics::setNormsFitResultTrees(const RooArgSet *args, double *vals) {
+    setFitResultTrees(args, vals);
+}
+
+void FitDiagnostics::setShapesFitResultTrees(std::map<std::string, ShapeAndNorm>& shapes, double *vals) {
+    int index = 0;
+    for (auto const& [key, info] : shapes) {
+        if (info.obs.getSize() != 1) continue;
+        auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
+        auto hist = sampleShape(*info.pdf, x, Form("%d", index + 1), info.isfunc, cachedShape(*info.pdf, x));
+        hist->Scale(info.norm->getVal() / hist->Integral("width"));
+        for (int b = 1; b <= hist->GetNbinsX(); ++b) vals[index++] = hist->GetBinContent(b);
     }
-	 return;
-}
-void FitDiagnostics::resetFitResultTrees(bool withSys){
-	
-	 for (int count = 0; count < overallNorms_; count ++){
-	     processNormalizations_[count] = -999;
-         }
-	 for (int count = 0; count < overallCons_; count ++){
-	     globalObservables_[count] = -999;
-         }
-	 for (int count = 0; count < overallNuis_; count ++){
-	     nuisanceParameters_[count] = -999;
-         }
-	 for (int count = 0; count < overallBins_; count ++){
-	     processNormalizationsShapes_[count] = -999;
-         }
-	 return;
-}
-void FitDiagnostics::setNormsFitResultTrees(const RooArgSet *args, double * vals){
-	
-	 int count=0;
-	 
-         for (RooAbsArg *a : *args) {
-                 RooRealVar *rcv = dynamic_cast<RooRealVar *>(a);   
-		 // std::cout << "index " << count << ", Name " << rcv->GetName() << ", val " <<  rcv->getVal() << std::endl;
-		 //std::string name = rcv->GetName();
-		 vals[count]=rcv->getVal();
-		 count++;
-         }
-	 return;
 }
 
-void FitDiagnostics::createFitResultTrees(const RooStats::ModelConfig &mc, bool withSys, bool savePerToy){
+void FitDiagnostics::resetFitResultTrees(bool) {
+    std::fill_n(processNormalizations_, overallNorms_, -999.);
+    std::fill_n(globalObservables_, overallCons_, -999.);
+    std::fill_n(nuisanceParameters_, overallNuis_, -999.);
+    std::fill_n(processNormalizationsShapes_, overallBins_, -999.);
+}
 
-	 // Initiate the arrays to store parameters
+void FitDiagnostics::createFitResultTrees(const RooStats::ModelConfig &mc, bool withSys, bool savePerToy) {
+    std::string poi = mc.GetParametersOfInterest()->first()->GetName();
+    t_prefit_ = new TTree("tree_prefit", "tree_prefit");
+    t_fit_b_ = new TTree("tree_fit_b", "tree_fit_b");
+    t_fit_sb_ = new TTree("tree_fit_sb", "tree_fit_sb");
+    for (auto *tree : {t_fit_b_, t_fit_sb_}) {
+        tree->Branch("fit_status", &fitStatus_, "fit_status/I");
+        tree->Branch(poi.c_str(), &mu_, (poi + "/D").c_str());
+        tree->Branch((poi + "Err").c_str(), &muErr_, (poi + "Err/D").c_str());
+        tree->Branch((poi + "LoErr").c_str(), &muLoErr_, (poi + "LoErr/D").c_str());
+        tree->Branch((poi + "HiErr").c_str(), &muHiErr_, (poi + "HiErr/D").c_str());
+        tree->Branch("numbadnll", &numbadnll_, "numbadnll/I");
+        tree->Branch("nll_min", tree == t_fit_b_ ? &nll_bonly_ : &nll_sb_, "nll_min/D");
+    }
+    t_fit_sb_->Branch("nll_nll0", &nll_nll0_, "nll_nll0/D");
 
-	 std::string poiName = (dynamic_cast<RooRealVar *>(mc.GetParametersOfInterest()->first()))->GetName();
+    std::map<std::string, ShapeAndNorm> shapes;
+    if (savePerToy) getShapesAndNorms(mc.GetPdf(), *mc.GetObservables(), shapes, "");
+    // Keep the bin counts instead of projecting all processes a second
+    // time when naming the branches. RooFit can use intrinsic binning.
+    std::vector<int> bins;
+    overallBins_ = 0;
+    for (auto const& [key, info] : shapes) {
+        int count = 0;
+        if (info.obs.getSize() == 1) {
+            auto& x = static_cast<RooRealVar&>(*info.obs.at(0));
+            if (cachedShape(*info.pdf, x)) {
+                count = x.getBins();
+            } else {
+                std::unique_ptr<TH1> hist(info.pdf->createHistogram(Form("%d", overallBins_), x,
+                    info.isfunc ? RooFit::Extended(false) : RooCmdArg::none()));
+                count = hist->GetNbinsX();
+            }
+        }
+        bins.push_back(count);
+        overallBins_ += count;
+    }
 
-	 // create TTrees to store fit results:
-	 t_prefit_  = new TTree("tree_prefit","tree_prefit");
-	 t_fit_b_  = new TTree("tree_fit_b","tree_fit_b");
-	 t_fit_sb_ = new TTree("tree_fit_sb","tree_fit_sb");
-
-    	 t_fit_b_->Branch("fit_status",&fitStatus_,"fit_status/I");
-   	 t_fit_sb_->Branch("fit_status",&fitStatus_,"fit_status/I");
-
-	 t_fit_b_->Branch(poiName.c_str(),&mu_,Form("%s/D",poiName.c_str()));
-	 t_fit_sb_->Branch(poiName.c_str(),&mu_,Form("%s/D",poiName.c_str()));
-	 
-	 t_fit_b_->Branch(Form("%sErr",poiName.c_str()),&muErr_,Form("%sErr/D",poiName.c_str()));
-	 t_fit_sb_->Branch(Form("%sErr",poiName.c_str()),&muErr_,Form("%sErr/D",poiName.c_str()));
-
-	 t_fit_b_->Branch(Form("%sLoErr",poiName.c_str()),&muLoErr_,Form("%sLoErr/D",poiName.c_str()));
-	 t_fit_sb_->Branch(Form("%sLoErr",poiName.c_str()),&muLoErr_,Form("%sLoErr/D",poiName.c_str()));
-
-	 t_fit_b_->Branch(Form("%sHiErr",poiName.c_str()),&muHiErr_,Form("%sHiErr/D",poiName.c_str()));
-	 t_fit_sb_->Branch(Form("%sHiErr",poiName.c_str()),&muHiErr_,Form("%sHiErr/D",poiName.c_str()));
-
-	 t_fit_b_->Branch("numbadnll",&numbadnll_,"numbadnll/I");
-	 t_fit_sb_->Branch("numbadnll",&numbadnll_,"numbadnll/I");
-
-	 t_fit_b_->Branch("nll_min",&nll_bonly_,"nll_min/D");
-	 t_fit_sb_->Branch("nll_min",&nll_sb_,"nll_min/D");
-
-	 t_fit_sb_->Branch("nll_nll0",&nll_nll0_,"nll_nll0/D");
-
-	 int count=0; 
-         // fill the maps for the nuisances, and global observables
-         RooArgSet *norms= new RooArgSet();
-         //getNormalizationsSimple(mc.GetPdf(), *mc.GetObservables(), *norms);  <-- This is useless as the order is messed up !
-
-         std::map<std::string,ShapeAndNorm> snm;
-         int totalBins = 0;
-         typedef std::map<std::string,ShapeAndNorm>::const_iterator IT;
-         if(savePerToy){
-           getShapesAndNorms(mc.GetPdf(),*mc.GetObservables(), snm, "");
-           IT bg = snm.begin(), ed = snm.end(), pair; int i;
-           for (pair = bg, i = 0; pair != ed; ++pair, ++i) {
-             RooRealVar *val = new RooRealVar(pair->first.c_str(), "", 0.);
-             //val->setError(sumx2[i]);
-             norms->addOwned(*val);
-             RooRealVar *x = (RooRealVar*)pair->second.obs.at(0);
-             if (pair->second.obs.getSize() == 1) {
-                TH1* hist = pair->second.pdf->createHistogram(Form("%d",totalBins), *x, pair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
-	        totalBins += hist->GetNbinsX();
-                delete hist;
-             }
-           }
-         }
-
-         overallBins_ = totalBins;
-         overallNorms_ = norms->getSize();
-
-         processNormalizations_ = new double[norms->getSize()];
-         processNormalizationsShapes_ = new double[totalBins];
-
-	 // If no systematic (-S 0), then don't make nuisance trees
-	 if (withSys){
-          const RooArgSet *cons = mc.GetGlobalObservables();
-          const RooArgSet *nuis = mc.GetNuisanceParameters();
- 	  globalObservables_ = new double[cons->getSize()];
-	  overallCons_ = cons->getSize();
-	  nuisanceParameters_= new double[nuis->getSize()];
-	  overallNuis_ = nuis->getSize();
-
-          for (RooAbsArg * a : *cons) {
-                 RooRealVar *rrv = dynamic_cast<RooRealVar *>(a);        
-		 std::string name = rrv->GetName();
-		 globalObservables_[count]=0;
-		 t_fit_sb_->Branch(name.c_str(),&(globalObservables_[count]),Form("%s/D",name.c_str()));
-		 t_fit_b_->Branch(name.c_str(),&(globalObservables_[count]),Form("%s/D",name.c_str()));
-		 t_prefit_->Branch(name.c_str(),&(globalObservables_[count]),Form("%s/D",name.c_str()));
-		 count++;
-	  }         
-	  count = 0;
-          for (RooAbsArg * a : *nuis) {
-                 RooRealVar *rrv = dynamic_cast<RooRealVar *>(a);        
-		 std::string name = rrv->GetName();
-		 nuisanceParameters_[count] = 0;
-		 t_fit_sb_->Branch(name.c_str(),&(nuisanceParameters_[count]),Form("%s/D",name.c_str()));
-		 t_fit_b_->Branch(name.c_str(),&(nuisanceParameters_[count]),Form("%s/D",name.c_str()));
-		 t_prefit_->Branch(name.c_str(),&(nuisanceParameters_[count]),Form("%s/D",name.c_str()));
-		 count++;
-          }
-
-         }
-
-	 count = 0;
-          for (RooAbsArg * a : *norms) {
-                 RooRealVar *rcv = dynamic_cast<RooRealVar *>(a);        
-		 std::string name = rcv->GetName();
-		 processNormalizations_[count] = -999;
-		 //std::cout << " Creating the TREE -- " << count << ", Branch Name =  " << name << ", Param name " << rcv->GetName() << std::endl; 
-		 t_fit_sb_->Branch(name.c_str(),&(processNormalizations_[count]),Form("%s/D",name.c_str()));
-		 t_fit_b_->Branch(name.c_str(),&(processNormalizations_[count]),Form("%s/D",name.c_str()));
-		 t_prefit_->Branch(name.c_str(),&(processNormalizations_[count]),Form("%s/D",name.c_str()));
-		 count++;
-         }
-
-         if(savePerToy){
-           count = 0;
-           IT itb = snm.begin(), ite = snm.end(), npair; int j;
-           itb = snm.begin(), ite = snm.end();
-           for (npair = itb, j = 0; npair != ite; ++npair, ++j) {
-             if (npair->second.obs.getSize() == 1) {
-               RooRealVar *x = (RooRealVar*)npair->second.obs.at(0);
-               TH1* hist = npair->second.pdf->createHistogram(Form("%d",count), *x, npair->second.isfunc ? RooFit::Extended(false) : RooCmdArg::none());
-               int bins = hist->GetNbinsX();
-                for (int iBin = 1; iBin <= bins; iBin++){
-                     processNormalizationsShapes_[count] = -999;
-                     TString label = Form("%s_%d",npair->first.c_str(),iBin);
-                     t_fit_sb_->Branch(label,&(processNormalizationsShapes_[count]),label+"/D");
-                     t_fit_b_->Branch(label,&(processNormalizationsShapes_[count]),label+"/D");
-                     t_prefit_->Branch(label,&(processNormalizationsShapes_[count]),label+"/D");
-                     count++;
-                }
-               delete hist;
-             }
-           }
-         }
-
-         delete norms;
-
-	 //std::cout << "Created Branches for toy diagnostics" <<std::endl;
-         return;	
+    auto branch = [&](std::string const& name, double& value) {
+        for (auto *tree : {t_fit_sb_, t_fit_b_, t_prefit_})
+            tree->Branch(name.c_str(), &value, (name + "/D").c_str());
+    };
+    if (withSys) {
+        auto parameters = [&](RooArgSet const *args, int& size, double *&values) {
+            size = args->getSize();
+            values = new double[size]();
+            int index = 0;
+            for (auto *arg : *args) branch(arg->GetName(), values[index++]);
+        };
+        parameters(mc.GetGlobalObservables(), overallCons_, globalObservables_);
+        parameters(mc.GetNuisanceParameters(), overallNuis_, nuisanceParameters_);
+    }
+    overallNorms_ = shapes.size();
+    processNormalizations_ = new double[overallNorms_];
+    processNormalizationsShapes_ = new double[overallBins_];
+    int process = 0, index = 0;
+    for (auto const& [key, info] : shapes) {
+        processNormalizations_[process] = -999;
+        branch(key, processNormalizations_[process++]);
+    }
+    process = 0;
+    for (auto const& [key, info] : shapes) {
+        int count = bins[process++];
+        for (int b = 1; b <= count; ++b) {
+            processNormalizationsShapes_[index] = -999;
+            branch(key + "_" + std::to_string(b), processNormalizationsShapes_[index++]);
+        }
+    }
 }
 
 FitDiagnostics::ToySampler::ToySampler(RooAbsPdf *pdf, const RooArgSet *nuisances) :
