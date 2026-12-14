@@ -1,6 +1,13 @@
 #include <stdexcept>
 
 #include "../interface/AsymptoticLimits.h"
+#include "../interface/CMSHistFuncWrapper.h"
+#include "../interface/RooSimultaneousOpt.h"
+#include <RooProdPdf.h>
+#include <RooRealSumPdf.h>
+#include <RooWorkspace.h>
+#include <unordered_set>
+#include <vector>
 #include <RooRealVar.h>
 #include <RooArgSet.h>
 #include <RooAbsPdf.h>
@@ -98,7 +105,50 @@ void AsymptoticLimits::applyDefaultOptions() {
     what_ = "observed"; noFitAsimov_ = true; // faster
 }
 
+namespace {
+// With autoMCStats the same nuisance reaches every process wrapper through
+// every input to its channel. Evaluate this branch on demand during run().
+// Keep the usual notifications for user functions and external clients.
+class AutoMCStatsSentry {
+    std::vector<RooAbsArg*> changed_;
+    std::unordered_set<RooAbsArg*> seen_;
+
+    bool collect(RooAbsArg *node, RooWorkspace *w) {
+        if (node->operMode() == RooAbsArg::ADirty) return true;
+        if (!seen_.insert(node).second) return true;
+        if (node->operMode() != RooAbsArg::Auto || w->arg(node->GetName()) != node) return false;
+        auto const& type = typeid(*node);
+        if (type != typeid(CMSHistErrorPropagator) && type != typeid(CMSHistFuncWrapper) &&
+            type != typeid(RooRealSumPdf) && type != typeid(RooProdPdf) && type != typeid(RooSimultaneousOpt))
+            return false;
+        changed_.push_back(node);
+        for (auto *client : node->valueClients())
+            if (!collect(client, w)) return false;
+        return true;
+    }
+
+public:
+    explicit AutoMCStatsSentry(RooWorkspace *w) {
+        for (auto *arg : w->components()) {
+            if (typeid(*arg) == typeid(CMSHistErrorPropagator) && !collect(arg, w)) {
+                changed_.clear();
+                return;
+            }
+        }
+        for (auto *arg : changed_) arg->setOperMode(RooAbsArg::ADirty, false);
+    }
+    ~AutoMCStatsSentry() {
+        for (auto *arg : changed_) arg->setOperMode(RooAbsArg::Auto);
+        for (auto *arg : changed_)
+            if (typeid(*arg) == typeid(CMSHistErrorPropagator)) arg->setValueDirty();
+    }
+    AutoMCStatsSentry(const AutoMCStatsSentry&) = delete;
+    AutoMCStatsSentry& operator=(const AutoMCStatsSentry&) = delete;
+};
+}
+
 bool AsymptoticLimits::run(RooWorkspace *w, RooStats::ModelConfig *mc_s, RooStats::ModelConfig *mc_b, RooAbsData &data, double &limit, double &limitErr, const double *hint) {
+    AutoMCStatsSentry modes(w);
     RooFitGlobalKillSentry silence(verbose <= 1 ? RooFit::WARNING : RooFit::DEBUG);
     /*
     ProfileLikelihood::MinimizerSentry minimizerConfig(minimizerAlgo_, minimizerTolerance_);

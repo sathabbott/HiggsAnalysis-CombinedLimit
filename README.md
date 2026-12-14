@@ -12,9 +12,16 @@ It uses the usual recursive import when an input is missing, a name is
 already in use or detailed import tracing is enabled. The wrappers remain
 available for prefit and postfit shapes.
 
+`AsymptoticLimits` evaluates the `autoMCStats` process wrappers on
+demand during a fit. It keeps the usual RooFit notifications if it
+finds a custom function or an external client in that part of the
+model. On exit it restores the workspace's original evaluation modes.
+
 `MultiDimFit` records the scan coordinates and `deltaNLL` in the
-`limit` tree. The unused `limit` field now starts at zero. Older
-executables could write an uninitialized value there.
+`limit` tree. Its unused `limit` field now starts at zero. The same
+applies to `limit` and `limitErr` for `GenerateOnly`, which generates
+toys without computing a limit. Older executables could write
+uninitialized values there.
 
 ### Official documentation
 
