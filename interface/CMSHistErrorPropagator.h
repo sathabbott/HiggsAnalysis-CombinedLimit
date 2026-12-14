@@ -16,6 +16,7 @@
 
 class CMSHistErrorPropagator : public RooAbsReal {
 private:
+  friend struct AutoMCStats;
   struct BarlowBeeston {
     bool init = false;
     std::vector<unsigned> use;
