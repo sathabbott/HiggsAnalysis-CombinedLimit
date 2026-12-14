@@ -40,6 +40,9 @@
 #include <RooUniform.h>
 #include <RooGaussian.h>
 #include <RooWorkspace.h>
+#include <RooProdPdf.h>
+#include <RooRealSumPdf.h>
+#include <unordered_set>
 #include <RooCategory.h>
 
 #include <RooStats/HLFactory.h>
@@ -62,6 +65,8 @@
 #include "../interface/ProfilingTools.h"
 #include "../interface/RooMultiPdf.h"
 #include "../interface/CMSHistFunc.h"
+#include "../interface/CMSHistFuncWrapper.h"
+#include "../interface/SimpleGaussianConstraint.h"
 #include "../interface/CMSHistSum.h"
 
 #include "../interface/CombineLogger.h"
@@ -269,24 +274,83 @@ std::string Combine::parseRegex(std::string instr, const RooArgSet *nuisances, R
   return instr;
 }
 
+namespace {
+// With autoMCStats the same nuisance reaches every process wrapper through
+// every input to its channel. Evaluate this branch on demand during run().
+// Keep the usual notifications for user functions and external clients.
+class AutoMCStatsSentry {
+    std::vector<RooAbsArg*> changed_;
+    std::unordered_set<RooAbsArg*> seen_;
+
+    bool collect(RooAbsArg *node, RooWorkspace *w) {
+        if (node->operMode() == RooAbsArg::ADirty) return true;
+        if (!seen_.insert(node).second) return true;
+        if (node->operMode() != RooAbsArg::Auto || w->arg(node->GetName()) != node) return false;
+        auto const& type = typeid(*node);
+        if (type != typeid(CMSHistErrorPropagator) && type != typeid(CMSHistFuncWrapper) &&
+            type != typeid(RooRealSumPdf) && type != typeid(RooProdPdf) && type != typeid(RooSimultaneousOpt))
+            return false;
+        changed_.push_back(node);
+        for (auto *client : node->valueClients())
+            if (!collect(client, w)) return false;
+        return true;
+    }
+
+public:
+    explicit AutoMCStatsSentry(RooWorkspace *w) {
+        if (!w) return;
+        for (auto *arg : w->components()) {
+            if (typeid(*arg) == typeid(CMSHistErrorPropagator) && !collect(arg, w)) {
+                changed_.clear();
+                return;
+            }
+        }
+        if (changed_.empty()) return;
+        // The analytic bin fit changes the constraints together. Keep each
+        // constraint's fast log cache, but defer its enclosing products.
+        for (auto *arg : w->components()) {
+            if (typeid(*arg) != typeid(SimpleGaussianConstraint) ||
+                !static_cast<SimpleGaussianConstraint*>(arg)->getX().getAttribute("forBarlowBeeston")) continue;
+            for (auto *client : arg->valueClients()) {
+                if (typeid(*client) == typeid(RooProdPdf) && !collect(client, w)) {
+                    changed_.clear();
+                    return;
+                }
+            }
+        }
+        for (auto *arg : changed_) arg->setOperMode(RooAbsArg::ADirty, false);
+    }
+    ~AutoMCStatsSentry() {
+        for (auto *arg : changed_) arg->setOperMode(RooAbsArg::Auto);
+        for (auto *arg : changed_)
+            if (typeid(*arg) == typeid(CMSHistErrorPropagator) || typeid(*arg) == typeid(RooProdPdf))
+                arg->setValueDirty();
+    }
+    AutoMCStatsSentry(const AutoMCStatsSentry&) = delete;
+    AutoMCStatsSentry& operator=(const AutoMCStatsSentry&) = delete;
+};
+}
+
 bool Combine::mklimit(RooWorkspace *w, RooStats::ModelConfig *mc_s, RooStats::ModelConfig *mc_b, RooAbsData &data, double &limit, double &limitErr) {
   TStopwatch timer;
 
   bool ret = false;
   try {
-    double hint = 0, hintErr = 0; bool hashint = false;
+    auto run = [&](LimitAlgo *method, double &value, double &error, const double *estimate) {
+        auto const &name = method->name();
+        bool fit = name == "AsymptoticLimits" || name == "Significance" || name == "MultiDimFit" ||
+                   name == "FitDiagnostics" || name == "GoodnessOfFit";
+        AutoMCStatsSentry modes(fit ? w : nullptr);
+        return method->run(w, mc_s, mc_b, data, value, error, estimate);
+    };
+    double hint = 0, hintErr = 0;
+    bool hashint = false;
     if (hintAlgo) {
-        if (hintUsesStatOnly_ ) { //&& withSystematics) {
-            //withSystematics = false;
-            hashint = hintAlgo->run(w, mc_s, mc_b, data, hint, hintErr, 0);
-            //withSystematics = true;
-        } else {
-            hashint = hintAlgo->run(w, mc_s, mc_b, data, hint, hintErr, 0);
-        } 
-	w->loadSnapshot("clean");
+        hashint = run(hintAlgo, hint, hintErr, nullptr);
+        w->loadSnapshot("clean");
     }
     limitErr = 0; // start with 0, as some algorithms don't compute it
-    ret = algo->run(w, mc_s, mc_b, data, limit, limitErr, (hashint ? &hint : 0));    
+    ret = run(algo, limit, limitErr, hashint ? &hint : nullptr);
   } catch (std::exception &ex) {
     std::cerr << "Caught exception " << ex.what() << std::endl;
     return false;

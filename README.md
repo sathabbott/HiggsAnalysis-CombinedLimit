@@ -23,11 +23,12 @@ datasets and PDFs, even when multiple cards use the same names.
 Run `python3 test/test_shape_builder.py` in the Combine environment
 to check this with two small cards.
 
-`AsymptoticLimits` evaluates the `autoMCStats` process wrappers and
-products of bin constraints on demand during a fit. It keeps the
-usual RooFit notifications if it finds a custom function or an
-external client along the affected paths. On exit it restores the
-workspace's original evaluation modes.
+`AsymptoticLimits`, `Significance`, `MultiDimFit`, `FitDiagnostics` and
+`GoodnessOfFit` evaluate the `autoMCStats` process wrappers and products
+of bin constraints on demand during a fit. Combine keeps the usual
+RooFit notifications if it finds a custom function or an external
+client along the affected paths. It restores the original evaluation
+modes after each fit, including a fit used to provide a hint.
 
 `MultiDimFit` records the scan coordinates and `deltaNLL` in the
 `limit` tree. Its unused `limit` field now starts at zero. The same
