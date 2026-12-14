@@ -36,6 +36,11 @@ nuisance changes, it resumes at the preceding boundary and adds terms in
 the same order. Horizontal and external morphs and `FAST_VERTICAL_MORPH`
 keep their existing evaluation paths.
 
+With all nuisances frozen, `FitDiagnostics --saveWithUncertainties`
+uses the fixed prefit point for every toy. The nuisance contribution
+to the prefit uncertainty is zero. ROOT may still report that the
+prefit function has no free parameters.
+
 `MultiDimFit` records the scan coordinates and `deltaNLL` in the
 `limit` tree. Its unused `limit` field now starts at zero. The same
 applies to `limit` and `limitErr` for `GenerateOnly`, which generates

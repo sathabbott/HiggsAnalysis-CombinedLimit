@@ -1408,12 +1408,15 @@ FitDiagnostics::ToySampler::~ToySampler()
 }
 
 void FitDiagnostics::ToySampler::generate(int ntoys) {
+    if (snapshot_.empty()) return;
     delete data_;
     data_ = pdf_->generate(snapshot_, ntoys);
 }
 
 const RooAbsCollection & FitDiagnostics::ToySampler::get(int itoy) { 
-    return *data_->get(itoy); 
+    // Freezing every nuisance leaves a single fixed prefit point.
+    if (snapshot_.empty()) return snapshot_;
+    return *data_->get(itoy);
 }
 
 const RooAbsCollection & FitDiagnostics::ToySampler::centralValues() {
