@@ -106,6 +106,10 @@ the minimum with debugging off as well as on.
 
 `testDiago.exe` writes both plots in the current directory.
 
+`testSimplerLikelihoodRatioTestStatOpt.exe file.root N` compares the observed
+data (try 0) and N toys with RooStats. It follows the choice in `HybridNew`
+between an extended likelihood and a single event for counting models.
+
 ### Official documentation
 
 All documentation, including installation instructions, is hosted at
