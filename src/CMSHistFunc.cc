@@ -259,6 +259,21 @@ void CMSHistFunc::setShape(unsigned hindex, unsigned hpoint, unsigned vindex,
   }
 }
 
+// Take copies of the variations because CMSHistSum stores the sum and
+// difference in the same slots as the input shapes.
+void CMSHistFunc::prepareVertical(VerticalSetting type, FastTemplate const& nominal,
+                                  FastTemplate lo, FastTemplate hi,
+                                  FastTemplate& sum, FastTemplate& diff) {
+  if (type == VerticalSetting::QuadLinear) {
+    hi.Subtract(nominal);
+    lo.Subtract(nominal);
+  } else if (type == VerticalSetting::LogQuadLinear) {
+    hi.LogRatio(nominal);
+    lo.LogRatio(nominal);
+  }
+  FastTemplate::SumDiff(hi, lo, sum, diff);
+}
+
 void CMSHistFunc::updateCache() const {
   initialize();
 
@@ -491,62 +506,26 @@ void CMSHistFunc::updateCache() const {
             }
           }
         }
-
-        // This next block is identical to the Integral morphing, so should make it common code
-        if (v >= 1) {
-#if HFVERBOSE > 0
-          std::cout << "Setting sumdiff for vmorph " << v << "\n";
-#endif
-          unsigned idx = getIdx(0, global_.p1, 0, 0);
-          unsigned idxLo = getIdx(0, global_.p1, v, 0);
-          unsigned idxHi = getIdx(0, global_.p1, v, 1);
-          FastTemplate lo = mcache_[idxLo].step1;
-          FastTemplate hi = mcache_[idxHi].step1;
-          if (vtype_ == VerticalSetting::QuadLinear) {
-            hi.Subtract(mcache_[idx].step1);
-            lo.Subtract(mcache_[idx].step1);
-          } else if (vtype_ == VerticalSetting::LogQuadLinear) {
-            hi.LogRatio(mcache_[idx].step1);
-            lo.LogRatio(mcache_[idx].step1);
-          }
-          // TODO: could skip the next two lines if .sum and .diff have been set before
-          mcache_[idxLo].sum = mcache_[idx].step1;
-          mcache_[idxLo].diff = mcache_[idx].step1;
-          FastTemplate::SumDiff(hi, lo, mcache_[idxLo].sum, mcache_[idxLo].diff);
-        }
       }
-      hmorph_sentry_.reset();
     }
 
-    if (step1 && global_.single_point) {
+    if (step1) {
+      // The nominal shape and variations come either from one grid point
+      // or from the horizontal interpolation above.
+      auto shape = [&](unsigned i) -> FastTemplate const& {
+        return global_.single_point ? storage_[i] : mcache_[i].step1;
+      };
+      unsigned idx = getIdx(0, global_.p1, 0, 0);
+      if (global_.single_point) mcache_[idx].step1 = storage_[idx];
+      for (int v = 1; v <= vmorphs_.getSize(); ++v) {
 #if HFVERBOSE > 0
-      std::cout << "Checking step 1 (single point)\n";
+        std::cout << "Setting sumdiff for vmorph " << v << "\n";
 #endif
-      for (int v = 0; v < vmorphs_.getSize() + 1; ++v) {
-        unsigned idx = getIdx(0, global_.p1, 0, 0);
-        if (v == 0) {
-          mcache_[idx].step1 = storage_[idx];
-        }
-        if (v >= 1) {
-#if HFVERBOSE > 0
-          std::cout << "Setting sumdiff for vmorph " << v << "\n";
-#endif
-          unsigned idxLo = getIdx(0, global_.p1, v, 0);
-          unsigned idxHi = getIdx(0, global_.p1, v, 1);
-          FastTemplate lo = storage_[idxLo];
-          FastTemplate hi = storage_[idxHi];
-          if (vtype_ == VerticalSetting::QuadLinear) {
-            hi.Subtract(storage_[idx]);
-            lo.Subtract(storage_[idx]);
-          } else if (vtype_ == VerticalSetting::LogQuadLinear) {
-            hi.LogRatio(storage_[idx]);
-            lo.LogRatio(storage_[idx]);
-          }
-          // TODO: could skip the next two lines if .sum and .diff have been set before
-          mcache_[idxLo].sum = storage_[idx];
-          mcache_[idxLo].diff = storage_[idx];
-          FastTemplate::SumDiff(hi, lo, mcache_[idxLo].sum, mcache_[idxLo].diff);
-        }
+        unsigned lo = getIdx(0, global_.p1, v, 0);
+        unsigned hi = getIdx(0, global_.p1, v, 1);
+        auto& entry = mcache_[lo];
+        entry.sum = entry.diff = shape(idx);
+        prepareVertical(vtype_, shape(idx), shape(lo), shape(hi), entry.sum, entry.diff);
       }
       hmorph_sentry_.reset();
     }

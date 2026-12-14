@@ -127,19 +127,9 @@ CMSHistSum::CMSHistSum(const char* name,
         // Position for this vmorph
         morphField(ip, iv) = current_proc + 1 + it->second * 2;
         // Convert to sum/diff
-        unsigned idx = process_fields_[ip];
-        unsigned idxLo = morphField(ip, iv) + 0;
-        unsigned idxHi = morphField(ip, iv) + 1;
-        FastTemplate lo = storage_[idxLo];
-        FastTemplate hi = storage_[idxHi];
-        if (vtype_[ip] == CMSHistFunc::VerticalSetting::QuadLinear) {
-          hi.Subtract(storage_[idx]);
-          lo.Subtract(storage_[idx]);
-        } else if (vtype_[ip] == CMSHistFunc::VerticalSetting::LogQuadLinear) {
-          hi.LogRatio(storage_[idx]);
-          lo.LogRatio(storage_[idx]);
-        }
-        FastTemplate::SumDiff(hi, lo, storage_[idxLo], storage_[idxHi]);
+        auto& lo = storage_[morphField(ip, iv)];
+        auto& hi = storage_[morphField(ip, iv) + 1];
+        CMSHistFunc::prepareVertical(vtype_[ip], storage_[current_proc], lo, hi, lo, hi);
       }
     }
     current_proc += (1 +vmorph_idx_mapping[ip].size() * 2);

@@ -200,6 +200,9 @@ class CMSHistFunc : public RooAbsReal {
   void setGlobalCache() const;
 
   void resetCaches();
+  static void prepareVertical(VerticalSetting type, FastTemplate const& nominal,
+                              FastTemplate lo, FastTemplate hi,
+                              FastTemplate& sum, FastTemplate& diff);
 
   unsigned getIdx(unsigned hindex, unsigned hpoint, unsigned vindex,
                   unsigned vpoint) const;
