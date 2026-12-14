@@ -453,21 +453,10 @@ def CreateAxisHist(src, at_limits=True):
     tmp.cd()
     src.Draw("AP")
     result = src.GetHistogram().Clone("tmp")
-    if at_limits:
-        min = 0.0
-        max = 0.0
-        x = ctypes.c_double(0.0)
-        y = ctypes.c_double(0.0)
-        src.GetPoint(0, x, y)
-        min = float(x.value)
-        max = float(x.value)
-        for i in range(1, src.GetN()):
-            src.GetPoint(i, x, y)
-            if x < min:
-                min = float(x.value)
-            if x > max:
-                max = float(x.value)
-        result.GetXaxis().SetLimits(min, max)
+    if at_limits and src.GetN():
+        x = src.GetX()
+        values = [x[i] for i in range(src.GetN())]
+        result.GetXaxis().SetLimits(min(values), max(values))
     R.gPad = backup
     return result
 
@@ -583,44 +572,32 @@ def TGraph2DFromTree(tree, xvar, yvar, zvar, selection):
 
 
 def RocCurveFrom1DHists(h_x, h_y, cut_is_greater_than):
+    def efficiency(hist):
+        den, num = hist.Clone(), hist.Clone()
+        last = hist.GetNbinsX() + 1
+        error = ctypes.c_double()
+        total = hist.IntegralAndError(0, last, error)
+        partial = ctypes.c_double()
+        for i in range(1, last):
+            lo, hi = (i, last) if cut_is_greater_than else (0, i)
+            num.SetBinContent(i, hist.IntegralAndError(lo, hi, partial))
+            num.SetBinError(i, partial.value)
+            den.SetBinContent(i, total)
+            den.SetBinError(i, error.value)
+        return R.TGraphAsymmErrors(num, den)
+
     backup = R.TH1.AddDirectoryStatus()
     R.TH1.AddDirectory(False)
-    x_den = h_x.Clone()
-    x_num = h_x.Clone()
-    x_err = ctypes.c_double(0.0)
-    x_int = h_x.IntegralAndError(0, h_x.GetNbinsX() + 1, x_err)
-    for i in range(1, h_x.GetNbinsX() + 1):
-        x_part_err = ctypes.c_double(0.0)
-        x_part_int = h_x.IntegralAndError(i, h_x.GetNbinsX() + 1, x_part_err) if cut_is_greater_than else h_x.IntegralAndError(0, i, x_part_err)
-        x_den.SetBinContent(i, x_int)
-        x_den.SetBinError(i, x_err)
-        x_num.SetBinContent(i, x_part_int)
-        x_num.SetBinError(i, x_part_err)
-    y_den = h_y.Clone()
-    y_num = h_y.Clone()
-    y_err = ctypes.c_double(0.0)
-    y_int = h_y.IntegralAndError(0, h_y.GetNbinsX() + 1, y_err)
-    for i in range(1, h_y.GetNbinsX() + 1):
-        y_part_err = ctypes.c_double(0.0)
-        y_part_int = h_y.IntegralAndError(i, h_y.GetNbinsX() + 1, y_part_err) if cut_is_greater_than else h_y.IntegralAndError(0, i, y_part_err)
-        y_den.SetBinContent(i, y_int)
-        y_den.SetBinError(i, y_err)
-        y_num.SetBinContent(i, y_part_int)
-        y_num.SetBinError(i, y_part_err)
-    # x_den.Print('all')
-    # x_num.Print('all')
-    # y_den.Print('all')
-    # y_num.Print('all')
-    x_gr = R.TGraphAsymmErrors(x_num, x_den)
-    y_gr = R.TGraphAsymmErrors(y_num, y_den)
-
+    try:
+        x_gr, y_gr = efficiency(h_x), efficiency(h_y)
+    finally:
+        R.TH1.AddDirectory(backup)
     res = y_gr.Clone()
     for i in range(0, res.GetN()):
         res.GetX()[i] = x_gr.GetY()[i]
         res.GetEXlow()[i] = x_gr.GetEYlow()[i]
         res.GetEXhigh()[i] = x_gr.GetEYhigh()[i]
     res.Sort()
-    R.TH1.AddDirectory(backup)
     return res
 
 
@@ -926,14 +903,21 @@ def MakeRatioHist(num, den, num_err, den_err):
 #  @details These functions are mostly used to modify TGraphs
 #  corresponding to likelihood scans.
 ##@{
+def _removePoints(graph, indices, label=None):
+    # Collect indices before changing ROOT's buffers. Report in scan order,
+    # then remove backwards so the remaining indices stay valid.
+    points = list(indices)
+    if label:
+        x, y = graph.GetX(), graph.GetY()
+        for i in points:
+            print("[%s] Removing point (%f, %f)" % (label, x[i], y[i]))
+    for i in reversed(points):
+        graph.RemovePoint(i)
+
+
 def RemoveGraphXDuplicates(graph):
-    i = 0
-    while i < graph.GetN() - 1:
-        if graph.GetX()[i + 1] == graph.GetX()[i]:
-            # print 'Removing duplicate point (%f, %f)' % (graph.GetX()[i+1], graph.GetY()[i+1])
-            graph.RemovePoint(i + 1)
-        else:
-            i += 1
+    x = graph.GetX()
+    _removePoints(graph, (i for i in range(1, graph.GetN()) if x[i] == x[i - 1]))
 
 
 def ApplyGraphYOffset(graph, y_off):
@@ -942,32 +926,18 @@ def ApplyGraphYOffset(graph, y_off):
 
 
 def RemoveGraphYAll(graph, val):
-    for i in range(graph.GetN()):
-        if graph.GetY()[i] == val:
-            print("[RemoveGraphYAll] Removing point (%f, %f)" % (graph.GetX()[i], graph.GetY()[i]))
-            graph.RemovePoint(i)
-            RemoveGraphYAll(graph, val)
-            break
+    y = graph.GetY()
+    _removePoints(graph, (i for i in range(graph.GetN()) if y[i] == val), "RemoveGraphYAll")
 
 
 def RemoveSmallDelta(graph, val):
-    for i in range(graph.GetN()):
-        diff = abs(graph.GetY()[i])
-        if diff < val:
-            print("[RemoveSmallDelta] Removing point (%f, %f)" % (graph.GetX()[i], graph.GetY()[i]))
-            graph.RemovePoint(i)
-            RemoveSmallDelta(graph, val)
-            break
+    y = graph.GetY()
+    _removePoints(graph, (i for i in range(graph.GetN()) if abs(y[i]) < val), "RemoveSmallDelta")
 
 
 def RemoveGraphYAbove(graph, val):
-    for i in range(graph.GetN()):
-        if graph.GetY()[i] > val:
-            # print 'Removing point (%f, %f)' % (graph.GetX()[i],
-            # graph.GetY()[i])
-            graph.RemovePoint(i)
-            RemoveGraphYAbove(graph, val)
-            break
+    y = graph.GetY()
+    _removePoints(graph, (i for i in range(graph.GetN()) if y[i] > val))
 
 
 def SetMinToZero(graph):
@@ -1075,58 +1045,36 @@ def ReZeroTGraph(gr, doIt=False):
 
 
 def FilterGraph(gr, n=3):
-    counter = 0
-    remove_list = []
-    for i in range(gr.GetN()):
-        if gr.GetY()[i] == 0.0:
-            continue
-        if counter % n < (n - 1):
-            remove_list.append(i)
-        counter += 1
-
-    for i in reversed(remove_list):
-        gr.RemovePoint(i)
+    y = gr.GetY()
+    nonzero = (i for i in range(gr.GetN()) if y[i] != 0.0)
+    _removePoints(gr, (i for j, i in enumerate(nonzero) if j % n < n - 1))
 
 
 def RemoveInXRange(gr, xmin=0, xmax=1):
-    remove_list = []
-    for i in range(gr.GetN()):
-        if gr.GetY()[i] == 0.0:
-            continue
-        if gr.GetX()[i] > xmin and gr.GetX()[i] < xmax:
-            remove_list.append(i)
-
-    for i in reversed(remove_list):
-        gr.RemovePoint(i)
+    x, y = gr.GetX(), gr.GetY()
+    _removePoints(gr, (i for i in range(gr.GetN()) if y[i] != 0.0 and xmin < x[i] < xmax))
 
 
 def RemoveNearMin(graph, val, spacing=None):
-    # assume graph is sorted:
     n = graph.GetN()
     if n < 5:
         return
+    x, y = graph.GetX(), graph.GetY()
     if spacing is None:
-        spacing = (graph.GetX()[n - 1] - graph.GetX()[0]) / float(n - 2)
-        # print '[RemoveNearMin] Graph has spacing of %.3f' % spacing
-    bf_i = None
-    for i in range(graph.GetN()):
-        if graph.GetY()[i] == 0.0:
-            bf = graph.GetX()[i]
-            bf_i = i
-            # print '[RemoveNearMin] Found best-fit at %.3f' % bf
-            break
+        spacing = (x[n - 1] - x[0]) / float(n - 2)
+    bf_i = next((i for i in range(n) if y[i] == 0.0), None)
     if bf_i is None:
         print("[RemoveNearMin] No minimum found!")
         return
-    for i in range(graph.GetN()):
-        if i == bf_i:
-            continue
-        if abs(graph.GetX()[i] - bf) < (val * spacing):
-            print("[RemoveNearMin] Removing point (%f, %f) close to minimum at %f" % (graph.GetX()[i], graph.GetY()[i], bf))
-            graph.RemovePoint(i)
-            RemoveNearMin(graph, val, spacing)
-            break
-
+    bf = x[bf_i]
+    points = []
+    for i in range(n):
+        if i != bf_i and abs(x[i] - bf) < val * spacing:
+            print("[RemoveNearMin] Removing point (%f, %f) close to minimum at %f" % (x[i], y[i], bf))
+            points.append(i)
+            if len(points) == n - 4:  # Always leave at least four points.
+                break
+    _removePoints(graph, points)
 
 def SortGraph(Graph):
     sortedGraph = R.TGraph()

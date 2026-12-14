@@ -35,6 +35,11 @@ applies to `limit` and `limitErr` for `GenerateOnly`, which generates
 toys without computing a limit. Older executables could write
 uninitialized values there.
 
+The plotting helpers filter long likelihood scans without recursion.
+`CreateAxisHist` sets the axis limits from the graph's x coordinates
+on Python 3. Run `python3 test/test_plotting.py` to check the limits,
+the retained point errors and a 3,000-point scan.
+
 ### Official documentation
 
 All documentation, including installation instructions, is hosted at
