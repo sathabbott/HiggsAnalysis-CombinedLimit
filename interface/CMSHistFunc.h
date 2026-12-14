@@ -48,10 +48,11 @@ class CMSHistFunc : public RooAbsReal {
     FastTemplate diff;
 
     FastTemplate step1;
-    FastTemplate step2;
+    FastTemplate step2; // full result at the nominal point, partial sums on selected variations
 
     bool cdf_set = false;
     bool interp_set = false;
+    bool prefixes_valid = false;
 
     // For moment morphing
     double mean;

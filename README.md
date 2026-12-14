@@ -30,6 +30,12 @@ RooFit notifications if it finds a custom function or an external
 client along the affected paths. It restores the original evaluation
 modes after each fit, including a fit used to provide a hint.
 
+`CMSHistFunc` keeps a partial sum every eight variations for vertical
+`QuadLinear` interpolation with at least 16 nuisances and 32 bins. When a
+nuisance changes, it resumes at the preceding boundary and adds terms in
+the same order. Horizontal and external morphs and `FAST_VERTICAL_MORPH`
+keep their existing evaluation paths.
+
 `MultiDimFit` records the scan coordinates and `deltaNLL` in the
 `limit` tree. Its unused `limit` field now starts at zero. The same
 applies to `limit` and `limitErr` for `GenerateOnly`, which generates

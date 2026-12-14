@@ -2,6 +2,7 @@
 #include "../interface/CMSHistFuncWrapper.h"
 #include "../interface/Accumulators.h"
 #include <vector>
+#include <cstring>
 #include <ostream>
 #include <memory>
 #include "RooRealProxy.h"
@@ -275,7 +276,7 @@ void CMSHistFunc::prepareVertical(VerticalSetting type, FastTemplate const& nomi
 }
 
 void CMSHistFunc::updateCache() const {
-  initialize();
+  if (!initialized_) initialize();
 
   // Quick escape if cache is up-to-date
   if (hmorph_sentry_.good() && vmorph_sentry_.good()) return;
@@ -539,8 +540,19 @@ void CMSHistFunc::updateCache() const {
       if (vertical_prev_vals_.size() == 0) {
         vertical_prev_vals_.resize(vmorphs_.getSize());
       }
-      if (!fast_vertical_) {
-        mcache_[idx].step2 = mcache_[idx].step1;
+      // Keep exact partial sums for long vertical interpolations. When one
+      // nuisance changes, replay from the preceding boundary in the same
+      // order, without subtracting the previous contribution.
+      constexpr int block = 8;
+      const bool save = !enable_fast_vertical_ && vmorphs_.getSize() >= 2 * block &&
+                        cache_.size() >= 32 && vtype_ == QuadLinear &&
+                        !external_morph_.getSize() && !hmorphs_.getSize();
+      bool reuse = save && !step1 && mcache_[idx].prefixes_valid;
+      // A morph can throw after updating only part of the cached values.
+      mcache_[idx].prefixes_valid = false;
+      auto& result = mcache_[idx].step2;
+      if (!fast_vertical_ && !reuse) {
+        result = mcache_[idx].step1;
         if ( external_morph_.getSize() ) {
 #if HFVERBOSE > 0
           std::cout << "Template before external morph update:" << mcache_[idx].step2.Integral() << "\n";
@@ -561,21 +573,30 @@ void CMSHistFunc::updateCache() const {
       mcache_[idx].step2.Dump();
 #endif
 
+      auto variation = [&](int v) -> Cache& { return mcache_[getIdx(0, global_.p1, v+1, 0)]; };
+      auto add = [&](int v, double x) {
+        auto& entry = variation(v);
+        result.Meld(entry.diff, entry.sum, 0.5*x, smoothStepFunc(x));
+      };
       for (int v = 0; v < vmorphs_.getSize(); ++v) {
         double x = vmorphs_vec_[v]->getVal();
-        // if we're in fast_vertical then need to check if this vmorph value has changed.
-        // if it hasn't then we skip immediately.
-        if (fast_vertical_ && (x == vertical_prev_vals_[v])) continue;
-
-        unsigned vidx = getIdx(0, global_.p1, v+1, 0);
-
-        if (fast_vertical_) {
-          double xold = vertical_prev_vals_[v];
-          mcache_[idx].step2.DiffMeld(mcache_[vidx].diff, mcache_[vidx].sum, 0.5*x, smoothStepFunc(x), 0.5*xold, smoothStepFunc(xold));
-        } else {
-          mcache_[idx].step2.Meld(mcache_[vidx].diff, mcache_[vidx].sum, 0.5*x, smoothStepFunc(x));
+        double& old = vertical_prev_vals_[v];
+        if (reuse) {
+          if (std::memcmp(&x, &old, sizeof(x)) == 0) continue;
+          int start = v - v % block;
+          result = start ? variation(start-1).step2 : mcache_[idx].step1;
+          for (int j = start; j < v; ++j) add(j, vertical_prev_vals_[j]);
+          reuse = false;
         }
-        vertical_prev_vals_[v] = x;
+        if (fast_vertical_) {
+          if (x == old) continue;
+          auto& entry = variation(v);
+          result.DiffMeld(entry.diff, entry.sum, 0.5*x, smoothStepFunc(x), 0.5*old, smoothStepFunc(old));
+        } else {
+          add(v, x);
+          if (save && (v+1) % block == 0 && v+1 < vmorphs_.getSize()) variation(v).step2 = result;
+        }
+        old = x;
 
 #if HFVERBOSE > 1
         std::cout << "Morphing for " << vmorphs_[v].GetName() << " with value: " << x << "\n";
@@ -589,6 +610,7 @@ void CMSHistFunc::updateCache() const {
         cache_.Scale(mcache_[idx].step1.Integral() / mcache_[idx].step2.Integral());
       }
       cache_.CropUnderflows();
+      mcache_[idx].prefixes_valid = save;
       if (enable_fast_vertical_) fast_vertical_ = true;
 
 #if HFVERBOSE > 0
