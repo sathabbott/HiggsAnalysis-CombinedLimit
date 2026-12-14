@@ -215,8 +215,6 @@ void CMSHistSum::initialize() const {
   staging_.Clear();
   err2sum_.resize(nb, 0.);
   toterr_.resize(nb, 0.);
-  binmods_.resize(n_procs_, std::vector<double>(nb, 0.));
-  scaledbinmods_.resize(n_procs_, std::vector<double>(nb, 0.));
   coeffvals_.resize(n_procs_, 0.);
 
   sentry_.addVars(morphpars_);
@@ -237,7 +235,8 @@ void CMSHistSum::initialize() const {
 
 void CMSHistSum::updateMorphs() const {
   // set up pointers ahead of time for quick loop
-  std::vector<CMSExternalMorph*> process_morphs(compcache_.size(), nullptr);
+  std::vector<CMSExternalMorph*> process_morphs;
+  if (!external_morph_indices_.empty()) process_morphs.resize(compcache_.size());
   // if any external morphs are dirty, disable fast_mode_
   for(size_t i=0; i < external_morph_indices_.size(); ++i) {
     auto* morph = static_cast<CMSExternalMorph*>(external_morphs_.at(i));
@@ -253,7 +252,7 @@ void CMSHistSum::updateMorphs() const {
   for (unsigned ip = 0; ip < compcache_.size(); ++ip) {
     if (fast_mode_ == 0) {
       compcache_[ip].CopyValues(storage_[process_fields_[ip]]);
-      if ( process_morphs[ip] != nullptr ) {
+      if (!process_morphs.empty() && process_morphs[ip]) {
         auto& extdata = process_morphs[ip]->batchGetBinValues();
         for(size_t ibin=0; ibin<extdata.size(); ++ibin) {
           compcache_[ip][ibin] *= extdata[ibin];
@@ -359,37 +358,7 @@ void CMSHistSum::updateCache() const {
       std::cout << "Calling runBarlowBeeston\n";
     #endif
     runBarlowBeeston();
-    // bintypes might have size == 0 if we never ran setupBinPars()
-    #if HFVERBOSE > 0
-      std::cout << "Assigning bin shifts\n";
-    #endif
-    for (unsigned j = 0; j < bintypes_.size(); ++j) {
-      cache_[j] = valsum_[j];
-      if (bintypes_[j][0] == 0) {
-        continue;
-      } else if (bintypes_[j][0] == 1) {
-        double x = vbinpars_[j][0]->getVal();
-        cache_[j] += toterr_[j] * x;
-      } else {
-        for (unsigned i = 0; i < bintypes_[j].size(); ++i) {
-          if (bintypes_[j][i] == 2) {
-            // Poisson: this is a multiplier on the process yield
-            scaledbinmods_[i][j] = ((vbinpars_[j][i]->getVal() - 1.) *
-                 compcache_[i][j]);
-            cache_[j] += (scaledbinmods_[i][j] * coeffvals_[i]);
-          } else if (bintypes_[j][i] == 3) {
-            // Gaussian This is the addition of the scaled error
-            scaledbinmods_[i][j] = vbinpars_[j][i]->getVal() * binerrors_[i][j];
-            cache_[j] += (scaledbinmods_[i][j] * coeffvals_[i]);
-          }
-        }
-      }
-    }
-    #if HFVERBOSE > 0
-      std::cout << "Done assigning bin shifts\n";
-    #endif
-    cache_.CropUnderflows();
-    binsentry_.reset();
+    AutoMCStats::applyShifts(*this);
   }
 }
 

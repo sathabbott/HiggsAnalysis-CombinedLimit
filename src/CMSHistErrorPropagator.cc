@@ -140,38 +140,7 @@ void CMSHistErrorPropagator::updateCache(int eval) const {
 
   if (!binsentry_.good() || eval != last_eval_) {
     runBarlowBeeston();
-    // bintypes might have size == 0 if we never ran setupBinPars()
-    for (unsigned j = 0; j < bintypes_.size(); ++j) {
-      cache_[j] = valsum_[j];
-      if (bintypes_[j][0] == 0) {
-        continue;
-      } else if (bintypes_[j][0] == 1) {
-        double x = vbinpars_[j][0]->getVal();
-        cache_[j] += toterr_[j] * x;
-        // Only fill the scaledbinmods if we're in eval == 0 mode (i.e. need to
-        // propagate to wrappers)
-        if (eval == 0) {
-          for (unsigned i = 0; i < vfuncs_.size(); ++i) {
-            scaledbinmods_[i][j] = binmods_[i][j] * x;
-          }
-        }
-      } else {
-        for (unsigned i = 0; i < bintypes_[j].size(); ++i) {
-          if (bintypes_[j][i] == 2) {
-            // Poisson: this is a multiplier on the process yield
-            scaledbinmods_[i][j] = ((vbinpars_[j][i]->getVal() - 1.) *
-                 vfuncs_[i]->cache()[j]);
-            cache_[j] += (scaledbinmods_[i][j] * coeffvals_[i]);
-          } else if (bintypes_[j][i] == 3) {
-            // Gaussian This is the addition of the scaled error
-            scaledbinmods_[i][j] = vbinpars_[j][i]->getVal() * vfuncs_[i]->errors()[j];
-            cache_[j] += (scaledbinmods_[i][j] * coeffvals_[i]);
-          }
-        }
-      }
-    }
-    cache_.CropUnderflows();
-    binsentry_.reset();
+    AutoMCStats::applyShifts(*this, eval == 0);
   }
 
   last_eval_ = eval;

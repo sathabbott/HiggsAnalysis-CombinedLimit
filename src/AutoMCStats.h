@@ -76,6 +76,51 @@ struct AutoMCStats {
     for (auto* arg : bb.dirty_prop) arg->setValueDirty();
   }
 
+  // The error propagator also exposes per-process shapes. The sum only
+  // needs the total, so it can discard each shift after applying it.
+  template <class Hist>
+  static void applyShifts(Hist const& hist, bool wrappers = false) {
+    constexpr bool sum = std::is_same_v<Hist, CMSHistSum>;
+    for (unsigned j = 0; j < hist.bintypes_.size(); ++j) {
+      auto const& types = hist.bintypes_[j];
+      auto const& params = hist.vbinpars_[j];
+      double& value = hist.cache_[j];
+      value = hist.valsum_[j];
+      if (types[0] == 0) continue;
+      if (types[0] == 1) {
+        double x = params[0]->getVal();
+        value += hist.toterr_[j] * x;
+        if constexpr (!sum) {
+          if (wrappers) {
+            for (unsigned i = 0; i < hist.vfuncs_.size(); ++i)
+              hist.scaledbinmods_[i][j] = hist.binmods_[i][j] * x;
+          }
+        }
+        continue;
+      }
+      for (unsigned i = 0; i < types.size(); ++i) {
+        double shift;
+        if (types[i] == 2) {
+          // Poisson multiplier on the process yield
+          double factor = params[i]->getVal() - 1.;
+          if constexpr (sum) shift = factor * hist.compcache_[i][j];
+          else shift = factor * hist.vfuncs_[i]->cache()[j];
+        } else if (types[i] == 3) {
+          // Gaussian addition to the yield
+          double x = params[i]->getVal();
+          if constexpr (sum) shift = x * hist.binerrors_[i][j];
+          else shift = x * hist.vfuncs_[i]->errors()[j];
+        } else {
+          continue;
+        }
+        if constexpr (!sum) hist.scaledbinmods_[i][j] = shift;
+        value += shift * hist.coeffvals_[i];
+      }
+    }
+    hist.cache_.CropUnderflows();
+    hist.binsentry_.reset();
+  }
+
   template <class Hist>
   static void setAnalytic(Hist const& hist, bool enabled) {
     auto& bb = hist.bb_;
