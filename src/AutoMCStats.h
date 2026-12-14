@@ -11,6 +11,7 @@
 #include "RooRealVar.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <type_traits>
@@ -140,7 +141,7 @@ struct AutoMCStats {
         double observed = 0.;
         for (auto* arg : var->valueClients()) {
           if (arg == &hist || arg == &hist.binsentry_) continue;
-          bb.dirty_prop.insert(arg);
+          bb.dirty_prop.push_back(arg);
           if (auto* gauss = dynamic_cast<RooGaussian*>(arg)) {
             auto* gobs = dynamic_cast<RooAbsReal*>(gauss->findServer(TString(var->GetName()) + "_In"));
             if (gobs) observed = gobs->getVal();
@@ -151,6 +152,11 @@ struct AutoMCStats {
         bb.push_res.push_back(var);
         var->setConstant(true);
       }
+      // Keep the set's pointer order and visit each client once. The
+      // same list is traversed on every evaluation until the fit ends.
+      auto& clients = bb.dirty_prop;
+      std::sort(clients.begin(), clients.end(), std::less<RooAbsArg*>{});
+      clients.erase(std::unique(clients.begin(), clients.end()), clients.end());
     }
     for (auto* v : {&bb.dat, &bb.valsum, &bb.toterr, &bb.res}) v->resize(bb.use.size());
     bb.init = enabled;

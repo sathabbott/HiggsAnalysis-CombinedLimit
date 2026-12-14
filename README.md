@@ -6,6 +6,11 @@ HiggsAnalysis-CombinedLimit
 This branch starts from v10.1.0. Use the usual installation and command
 line. The reference build uses CMSSW_14_1_0_pre4 and ROOT 6.30/07.
 
+Build Combine and its C++ clients together in a fresh area. The
+temporary state of `CMSHistSum` and `CMSHistErrorPropagator` is
+smaller, so binaries compiled against the original headers need
+rebuilding. The ROOT class versions and stored fields are unchanged.
+
 The datacard parser checks active signal and background processes in
 one pass. It expands wildcard rate parameters in process and channel
 order. External arguments and rate parameters share the workspace
