@@ -397,7 +397,9 @@ std::vector<std::pair<float,float> > AsymptoticLimits::runLimitExpected(RooWorks
     r->setError(0.1*r->getMax());
     //r->removeMax();
     
-    std::unique_ptr<RooAbsReal> nll(mc_s->GetPdf()->createNLL(*asimov, RooFit::Constrain(*mc_s->GetNuisanceParameters())));
+    const auto *nuisances = mc_s->GetNuisanceParameters();
+    const auto constrain = nuisances ? RooFit::Constrain(*nuisances) : RooCmdArg();
+    std::unique_ptr<RooAbsReal> nll(mc_s->GetPdf()->createNLL(*asimov, constrain));
     CascadeMinimizer minim(*nll, CascadeMinimizer::Unconstrained, r);
     //minim.setStrategy(minimizerStrategy_);
     minim.setErrorLevel(0.5*pow(ROOT::Math::normal_quantile(1-0.5*(1-cl),1.0), 2)); // the 0.5 is because qmu is -2*NLL

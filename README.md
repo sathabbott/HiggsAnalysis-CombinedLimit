@@ -72,6 +72,16 @@ mass and coupling interval once. In the last half-bin above coupling
 past the five coupling values. Run `test/unit/testHighMass.exe` after
 building the native tests below to check the interior and edges.
 
+For a counting experiment without nuisance parameters, `AsymptoticLimits`
+now computes the expected bands without a constraint term. Run
+`python3 test/test_asymptotic_limits.py` to compare the median limit to
+the Poisson likelihood for one bin.
+
+If the expected background is nearly zero, please check the upper
+97.5% band separately. The default search can stop below the crossing
+in the `B0` counting examples. Compare with `--minosAlgo minos` on
+the same workspace. The default search range is unchanged.
+
 `AsymptoticLimits`, `Significance`, `MultiDimFit`, `FitDiagnostics` and
 `GoodnessOfFit` evaluate the `autoMCStats` process wrappers and products
 of bin constraints on demand during a fit. Combine keeps the usual
