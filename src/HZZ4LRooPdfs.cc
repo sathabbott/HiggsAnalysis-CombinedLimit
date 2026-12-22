@@ -3254,6 +3254,62 @@ double RooaDoubleCBxBW::evaluate() const
 
 
 
+namespace {
+
+// The five high-mass models use the same grid for each of their coefficients.
+// Locate the surrounding points once per evaluation, keeping the arithmetic
+// order of the original bilinear interpolation.
+struct HighMassInterpolation {
+  struct Interval {
+    int lo, hi;
+    double fromLow, toHigh, width;
+  };
+
+  template <int N>
+  static Interval interval(const double (&centres)[N], double value) {
+    double step = centres[1] - centres[0];
+    double bin = (value - (centres[0] - step/2)) / step;
+    // Preserve truncation towards zero at the lower edge. Check the range
+    // before converting so non-finite inputs never become array indices.
+    if (!(bin > -1 && bin < N)) return {};
+    int i = static_cast<int>(bin);
+    // Keep the original quadrant test even at rounded bin centres.
+    int hi = i + (centres[i] + step/2 - value <= step/2);
+    int lo = hi - 1;
+    // At either end, extend the coordinate by one step but reuse the edge
+    // value. In particular there is no sixth column above coupling 1.
+    double low = lo < 0 ? centres[0] - step : centres[lo];
+    double high = hi == N ? centres[N-1] + step : centres[hi];
+    return {std::max(0, lo), std::min(N-1, hi), value - low, high - value, high - low};
+  }
+
+  HighMassInterpolation(double mass, double coupling, const char *model = nullptr) : name(model) {
+    constexpr double masses[] = {400., 500., 600., 700., 800., 900., 1000.};
+    constexpr double couplings[] = {0.2, 0.4, 0.6, 0.8, 1.0};
+    x = interval(masses, mass);
+    y = interval(couplings, coupling);
+    area = x.width * y.width;
+  }
+
+  double operator()(const double matrix[][5]) const {
+    if (area == 0) {
+      if (name)
+        std::cout << "[" << name << "::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
+      return 0;
+    }
+    return matrix[x.lo][y.lo] / area * x.toHigh * y.toHigh
+         + matrix[x.hi][y.lo] / area * x.fromLow * y.toHigh
+         + matrix[x.lo][y.hi] / area * x.toHigh * y.fromLow
+         + matrix[x.hi][y.hi] / area * x.fromLow * y.fromLow;
+  }
+
+  const char *name;
+  Interval x, y;
+  double area;
+};
+
+}  // namespace
+
 /*************RooCPSHighMassGGH***********/
 ClassImp(RooCPSHighMassGGH) 
 
@@ -3310,26 +3366,12 @@ ClassImp(RooCPSHighMassGGH)
  {    
 
    Double_t effKPrime = KPrime/(1-BRnew);
-
-   Double_t width;
-   Double_t delta;
-   Double_t alpha;
-   Double_t r;
-   Double_t beta ;
-
-   if (KPrime/(1-BRnew)<0.1){
-     width = WidthScl*getWidth(mH,0.1);
-     delta = getDelta(mH,0.1);
-     alpha = getAlpha(mH,0.1);
-     r = getR(mH,0.1);
-     beta = getBeta(mH,0.1);
-   } else {
-     width = WidthScl*getWidth(mH,effKPrime);
-     delta = getDelta(mH,effKPrime);
-     alpha = getAlpha(mH,effKPrime);
-     r = getR(mH,effKPrime);
-     beta = getBeta(mH,effKPrime);
-   }
+   const HighMassInterpolation interpolate(mH, effKPrime < 0.1 ? 0.1 : effKPrime, "RooCPSHighMassGGH");
+   Double_t width = WidthScl * interpolate(a_width);
+   Double_t delta = interpolate(a_delta);
+   Double_t alpha = interpolate(a_alpha);
+   Double_t r = interpolate(a_r);
+   Double_t beta = interpolate(a_beta);
 
    // Cast the "x" proxy to double only once to avoid overhead and ambiguous
    // overloads the TComplex operators.
@@ -3626,109 +3668,7 @@ void RooCPSHighMassGGH::initMatrices() {
 
 Double_t RooCPSHighMassGGH::interpolateMatrix(const Double_t matrix[][5] , const Double_t& x, const Double_t& y) const
 {
-
-  // Dummy copy of ROOT TH2::Interpolate needed because there the function is not constant
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring static const nMass, nCPrime" << std::endl; 
-  static const Int_t nMass   = 7;
-  static const Int_t nCPrime = 5;
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring arrays masses, cprimes" << std::endl; 
-  Double_t masses[nMass]    = {400.,500.,600.,700.,800.,900.,1000.};
-  Double_t cprimes[nCPrime] = {0.2,0.4,0.6,0.8,1.0};
-
-  Double_t f=0;
-  Double_t x1=0,x2=0,y1=0,y2=0;
-  Double_t dx,dy;
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring stepX, stepY, lowX, lowY" << std::endl; 
-  Double_t stepX = masses[1]-masses[0];
-  Double_t stepY = cprimes[1]-cprimes[0];
-  Double_t lowX = masses[0]-stepX/2;  //Double_t highX = masses[nMass-1]+stepX/2;
-  Double_t lowY = cprimes[0]-stepY/2; //Double_t highY = cprimes[nMass-1]+stepY/2;
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: stepX=" << stepX << ", stepY=" << stepY << ", lowX=" << lowX << ", lowY=" << lowY << std::endl; 
-  Int_t nX = nMass;
-  Int_t nY = nCPrime;
-
-  // Get the indexes to identify matrix element
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring i_x, i_y" << std::endl; 
-  Int_t i_x = (Int_t)((x-lowX)/stepX);
-  Int_t i_y = (Int_t)((y-lowY)/stepY);
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: i_x=" << i_x << ", i_y=" << i_y << std::endl; 
-
-  // Check if we are in the domain for the interpolation
-  if(i_x<0 || i_x>(nX-1) || i_y<0 || i_y>(nY-1)){
-    std::cout << "[RooCPSHighMassGGH::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
-    return 0;
-  }
-
-  // Find out the quadrant in the bin
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring quadrant, dx, dy" << std::endl; 
-  Int_t quadrant = 0; // CCW from UR 1,2,3,4
-  dx = masses[i_x]+stepX/2-x;
-  dy = cprimes[i_y]+stepY/2-y;
-  if (dx<=stepX/2 && dy<=stepY/2)
-    quadrant = 1; // upper right
-  if (dx>stepX/2 && dy<=stepY/2)
-    quadrant = 2; // upper left
-  if (dx>stepX/2 && dy>stepY/2)
-    quadrant = 3; // lower left
-  if (dx<=stepX/2 && dy>stepY/2)
-    quadrant = 4; // lower right
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: quadrant=" << quadrant << ", dx=" << dx << ", dy=" << dy << std::endl; 
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring x_1, y1, x2, y2" << std::endl; 
-  switch(quadrant) {
-  case 1:
-    x1 = masses[i_x];
-    y1 = cprimes[i_y];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 2:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    y1 = cprimes[i_y];
-    x2 = masses[i_x];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 3:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    x2 = masses[i_x];
-    y2 = cprimes[i_y];
-    break;
-  case 4:
-    x1 = masses[i_x];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    y2 = cprimes[i_y];
-    break;
-  }
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: x1=" << x1 << ", y1=" << y1 << ", x2=" << x2 << ", y2=" << y2 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring i_x1, i_x2, i_y1, i_y2" << std::endl; 
-  Int_t i_x1 = (Int_t)((x1-lowX)/stepX);
-  if(i_x1<0) i_x1=0;
-  Int_t i_x2 = (Int_t)((x2-lowX)/stepX);
-  if(i_x2>nMass-1) i_x2=nMass-1;
-  Int_t i_y1 = (Int_t)((y1-lowY)/stepY);
-  if(i_y1<0) i_y1=0;
-  Int_t i_y2 = (Int_t)((y2-lowY)/stepY);
-  if(i_y2>nCPrime-1) i_y2=nCPrime-1;
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: i_x1=" << i_x1 << ", i_x2=" << i_x2 << ", i_y1=" << i_y1 << ", i_y2=" << i_y2 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring q11, q12, q21, q22" << std::endl; 
-  Double_t q11 = matrix[i_x1][i_y1];
-  Double_t q12 = matrix[i_x1][i_y2];
-  Double_t q21 = matrix[i_x2][i_y1];
-  Double_t q22 = matrix[i_x2][i_y2];
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: q11=" << q11 << ", q12=" << q12 << ", q21=" << q21 << ", q22=" << q22 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: declaring d, f" << std::endl;   
-  Double_t d = 1.0*(x2-x1)*(y2-y1);
-  f = 1.0*q11/d*(x2-x)*(y2-y)+1.0*q21/d*(x-x1)*(y2-y)+1.0*q12/d*(x2-x)*(y-y1)+1.0*q22/d*(x-x1)*(y-y1);
-  // std::cout << "[RooCPSHighMassGGH::interpolateMatrix] DEBUG: d=" << d << ", f=" << f << std::endl;
-  
-  return f;
+  return HighMassInterpolation(x, y, "RooCPSHighMassGGH")(matrix);
 }
 
 
@@ -3931,12 +3871,12 @@ ClassImp(RooBWHighMassGGH)
  {    
 
    Double_t effKPrime = KPrime/(1-BRnew);
-
-   Double_t width = getWidth(mH,effKPrime);
-   Double_t delta = getDelta(mH,effKPrime);
-   Double_t alpha = getAlpha(mH,effKPrime);
-   Double_t r = getR(mH,effKPrime);
-   Double_t beta = getBeta(mH,effKPrime);
+   const HighMassInterpolation interpolate(mH, effKPrime, "RooBWHighMassGGH");
+   Double_t width = interpolate(a_width);
+   Double_t delta = interpolate(a_delta);
+   Double_t alpha = interpolate(a_alpha);
+   Double_t r = interpolate(a_r);
+   Double_t beta = interpolate(a_beta);
 
    // Cast the "x" proxy to double only once to avoid overhead and ambiguous
    // overloads the TComplex operators.
@@ -3976,109 +3916,7 @@ void RooBWHighMassGGH::initMatrices() {
 
 Double_t RooBWHighMassGGH::interpolateMatrix(const Double_t matrix[][5] , const Double_t& x, const Double_t& y) const
 {
-
-  // Dummy copy of ROOT TH2::Interpolate needed because there the function is not constant
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring static const nMass, nCPrime" << std::endl; 
-  static const Int_t nMass   = 7;
-  static const Int_t nCPrime = 5;
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring arrays masses, cprimes" << std::endl; 
-  Double_t masses[nMass]    = {400.,500.,600.,700.,800.,900.,1000.};
-  Double_t cprimes[nCPrime] = {0.2,0.4,0.6,0.8,1.0};
-
-  Double_t f=0;
-  Double_t x1=0,x2=0,y1=0,y2=0;
-  Double_t dx,dy;
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring stepX, stepY, lowX, lowY" << std::endl; 
-  Double_t stepX = masses[1]-masses[0];
-  Double_t stepY = cprimes[1]-cprimes[0];
-  Double_t lowX = masses[0]-stepX/2;  //Double_t highX = masses[nMass-1]+stepX/2;
-  Double_t lowY = cprimes[0]-stepY/2; //Double_t highY = cprimes[nMass-1]+stepY/2;
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: stepX=" << stepX << ", stepY=" << stepY << ", lowX=" << lowX << ", lowY=" << lowY << std::endl; 
-  Int_t nX = nMass;
-  Int_t nY = nCPrime;
-
-  // Get the indexes to identify matrix element
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring i_x, i_y" << std::endl; 
-  Int_t i_x = (Int_t)((x-lowX)/stepX);
-  Int_t i_y = (Int_t)((y-lowY)/stepY);
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: i_x=" << i_x << ", i_y=" << i_y << std::endl; 
-
-  // Check if we are in the domain for the interpolation
-  if(i_x<0 || i_x>(nX-1) || i_y<0 || i_y>(nY-1)){
-    std::cout << "[RooBWHighMassGGH::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
-    return 0;
-  }
-
-  // Find out the quadrant in the bin
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring quadrant, dx, dy" << std::endl; 
-  Int_t quadrant = 0; // CCW from UR 1,2,3,4
-  dx = masses[i_x]+stepX/2-x;
-  dy = cprimes[i_y]+stepY/2-y;
-  if (dx<=stepX/2 && dy<=stepY/2)
-    quadrant = 1; // upper right
-  if (dx>stepX/2 && dy<=stepY/2)
-    quadrant = 2; // upper left
-  if (dx>stepX/2 && dy>stepY/2)
-    quadrant = 3; // lower left
-  if (dx<=stepX/2 && dy>stepY/2)
-    quadrant = 4; // lower right
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: quadrant=" << quadrant << ", dx=" << dx << ", dy=" << dy << std::endl; 
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring x_1, y1, x2, y2" << std::endl; 
-  switch(quadrant) {
-  case 1:
-    x1 = masses[i_x];
-    y1 = cprimes[i_y];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 2:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    y1 = cprimes[i_y];
-    x2 = masses[i_x];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 3:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    x2 = masses[i_x];
-    y2 = cprimes[i_y];
-    break;
-  case 4:
-    x1 = masses[i_x];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    y2 = cprimes[i_y];
-    break;
-  }
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: x1=" << x1 << ", y1=" << y1 << ", x2=" << x2 << ", y2=" << y2 << std::endl; 
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring i_x1, i_x2, i_y1, i_y2" << std::endl; 
-  Int_t i_x1 = (Int_t)((x1-lowX)/stepX);
-  if(i_x1<0) i_x1=0;
-  Int_t i_x2 = (Int_t)((x2-lowX)/stepX);
-  if(i_x2>nMass-1) i_x2=nMass-1;
-  Int_t i_y1 = (Int_t)((y1-lowY)/stepY);
-  if(i_y1<0) i_y1=0;
-  Int_t i_y2 = (Int_t)((y2-lowY)/stepY);
-  if(i_y2>nCPrime-1) i_y2=nCPrime-1;
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: i_x1=" << i_x1 << ", i_x2=" << i_x2 << ", i_y1=" << i_y1 << ", i_y2=" << i_y2 << std::endl; 
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring q11, q12, q21, q22" << std::endl; 
-  Double_t q11 = matrix[i_x1][i_y1];
-  Double_t q12 = matrix[i_x1][i_y2];
-  Double_t q21 = matrix[i_x2][i_y1];
-  Double_t q22 = matrix[i_x2][i_y2];
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: q11=" << q11 << ", q12=" << q12 << ", q21=" << q21 << ", q22=" << q22 << std::endl; 
-
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: declaring d, f" << std::endl;   
-  Double_t d = 1.0*(x2-x1)*(y2-y1);
-  f = 1.0*q11/d*(x2-x)*(y2-y)+1.0*q21/d*(x-x1)*(y2-y)+1.0*q12/d*(x2-x)*(y-y1)+1.0*q22/d*(x-x1)*(y-y1);
-  // std::cout << "[RooBWHighMassGGH::interpolateMatrix] DEBUG: d=" << d << ", f=" << f << std::endl;
-  
-  return f;
+  return HighMassInterpolation(x, y, "RooBWHighMassGGH")(matrix);
 }
 
 
@@ -4246,9 +4084,9 @@ ClassImp(RooCPSHighMassGGHNoInterf)
  {    
 
    Double_t effKPrime = KPrime/(1-BRnew);
-
-   Double_t width = getWidth(mH,effKPrime);
-   Double_t delta = getDelta(mH,effKPrime);
+   const HighMassInterpolation interpolate(mH, effKPrime);
+   Double_t width = interpolate(a_width);
+   Double_t delta = interpolate(a_delta);
 
    Double_t bwHM = x / ( TMath::Power( TMath::Power(x,2) - TMath::Power(mH+delta,2) , 2 ) + TMath::Power(x,2)*TMath::Power(effKPrime*width,2) ); 
 
@@ -4276,93 +4114,7 @@ void RooCPSHighMassGGHNoInterf::initMatrices() {
 
 Double_t RooCPSHighMassGGHNoInterf::interpolateMatrix(const Double_t matrix[][5] , const Double_t& x, const Double_t& y) const
 {
-
-  // Dummy copy of ROOT TH2::Interpolate needed because there the function is not constant
-
-  static const Int_t nMass   = 7;
-  static const Int_t nCPrime = 5;
-
-  Double_t masses[nMass]    = {400.,500.,600.,700.,800.,900.,1000.};
-  Double_t cprimes[nCPrime] = {0.2,0.4,0.6,0.8,1.0};
-
-  Double_t f=0;
-  Double_t x1=0,x2=0,y1=0,y2=0;
-  Double_t dx,dy;
-  Double_t stepX = masses[1]-masses[0];
-  Double_t stepY = cprimes[1]-cprimes[0];
-  Double_t lowX = masses[0]-stepX/2;  //Double_t highX = masses[nMass-1]+stepX/2;
-  Double_t lowY = cprimes[0]-stepY/2; //Double_t highY = cprimes[nMass-1]+stepY/2;
-  Int_t nX = nMass;
-  Int_t nY = nCPrime;
-
-  // Get the indexes to identify matrix element
-  Int_t i_x = (Int_t)((x-lowX)/stepX);
-  Int_t i_y = (Int_t)((y-lowY)/stepY);
-
-  // Check if we are in the domain for the interpolation
-  if(i_x<0 || i_x>(nX-1) || i_y<0 || i_y>(nY-1)){
-    // std::cout << "[RooCPSHighMassGGHNoInterf::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
-    return 0;
-  }
-
-  // Find out the quadrant in the bin
-  Int_t quadrant = 0; // CCW from UR 1,2,3,4
-  dx = masses[i_x]+stepX/2-x;
-  dy = cprimes[i_y]+stepY/2-y;
-  if (dx<=stepX/2 && dy<=stepY/2)
-    quadrant = 1; // upper right
-  if (dx>stepX/2 && dy<=stepY/2)
-    quadrant = 2; // upper left
-  if (dx>stepX/2 && dy>stepY/2)
-    quadrant = 3; // lower left
-  if (dx<=stepX/2 && dy>stepY/2)
-    quadrant = 4; // lower right
-
-  switch(quadrant) {
-  case 1:
-    x1 = masses[i_x];
-    y1 = cprimes[i_y];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 2:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    y1 = cprimes[i_y];
-    x2 = masses[i_x];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 3:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    x2 = masses[i_x];
-    y2 = cprimes[i_y];
-    break;
-  case 4:
-    x1 = masses[i_x];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    y2 = cprimes[i_y];
-    break;
-  }
-
-  Int_t i_x1 = (Int_t)((x1-lowX)/stepX);
-  if(i_x1<0) i_x1=0;
-  Int_t i_x2 = (Int_t)((x2-lowX)/stepX);
-  if(i_x2>nMass-1) i_x2=nMass-1;
-  Int_t i_y1 = (Int_t)((y1-lowY)/stepY);
-  if(i_y1<0) i_y1=0;
-  Int_t i_y2 = (Int_t)((y2-lowY)/stepY);
-  if(i_y2>nCPrime-1) i_y2=nCPrime-1;
-  Double_t q11 = matrix[i_x1][i_y1];
-  Double_t q12 = matrix[i_x1][i_y2];
-  Double_t q21 = matrix[i_x2][i_y1];
-  Double_t q22 = matrix[i_x2][i_y2];
-  Double_t d = 1.0*(x2-x1)*(y2-y1);
-  f = 1.0*q11/d*(x2-x)*(y2-y)+1.0*q21/d*(x-x1)*(y2-y)+1.0*q12/d*(x2-x)*(y-y1)+1.0*q22/d*(x-x1)*(y-y1);
-  
-  // std::cout << "[RooCPSHighMassGGHNoInterf::interpolateMatrix] DEBUG: " << x << " - " << y << "->" << q11 << " / " << q12 << " / " << q21 << " / " << q22 << " / " << f << std::endl;
-  
-  return f;
+  return HighMassInterpolation(x, y)(matrix);
 }
 
 
@@ -4437,26 +4189,12 @@ ClassImp(RooCPSHighMassVBF)
  {    
 
    Double_t effKPrime = KPrime/(1-BRnew);
-
-   Double_t width;
-   Double_t delta;
-   Double_t alpha;
-   Double_t r;
-   Double_t beta ;
-
-   if (KPrime/(1-BRnew)<0.1){
-     width = WidthScl*getWidth(mH,0.1);
-     delta = getDelta(mH,0.1);
-     alpha = getAlpha(mH,0.1);
-     r = getR(mH,0.1);
-     beta = getBeta(mH,0.1);
-   } else {
-     width = WidthScl*getWidth(mH,effKPrime);
-     delta = getDelta(mH,effKPrime);
-     alpha = getAlpha(mH,effKPrime);
-     r = getR(mH,effKPrime);
-     beta = getBeta(mH,effKPrime);
-   }
+   const HighMassInterpolation interpolate(mH, effKPrime < 0.1 ? 0.1 : effKPrime, "RooCPSHighMassVBF");
+   Double_t width = WidthScl * interpolate(a_width);
+   Double_t delta = interpolate(a_delta);
+   Double_t alpha = interpolate(a_alpha);
+   Double_t r = interpolate(a_r);
+   Double_t beta = interpolate(a_beta);
 
    // Cast the "x" proxy to double only once to avoid overhead and ambiguous
    // overloads the TComplex operators.
@@ -4499,110 +4237,7 @@ void RooCPSHighMassVBF::initMatrices() {
 
 Double_t RooCPSHighMassVBF::interpolateMatrix(const Double_t matrix[][5] , const Double_t& x, const Double_t& y) const
 {
-
-  // Dummy copy of ROOT TH2::Interpolate needed because there the function is not constant
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring static const nMass, nCPrime" << std::endl; 
-  static const Int_t nMass   = 7;
-  static const Int_t nCPrime = 5;
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring arrays masses, cprimes" << std::endl; 
-  Double_t masses[nMass]    = {400.,500.,600.,700.,800.,900.,1000.};
-  Double_t cprimes[nCPrime] = {0.2,0.4,0.6,0.8,1.0};
-
-  Double_t f=0;
-  Double_t x1=0,x2=0,y1=0,y2=0;
-  Double_t dx,dy;
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring stepX, stepY, lowX, lowY" << std::endl; 
-  Double_t stepX = masses[1]-masses[0];
-  Double_t stepY = cprimes[1]-cprimes[0];
-  Double_t lowX = masses[0]-stepX/2;  //Double_t highX = masses[nMass-1]+stepX/2;
-  Double_t lowY = cprimes[0]-stepY/2; //Double_t highY = cprimes[nMass-1]+stepY/2;
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: stepX=" << stepX << ", stepY=" << stepY << ", lowX=" << lowX << ", lowY=" << lowY << std::endl; 
-  Int_t nX = nMass;
-  Int_t nY = nCPrime;
-
-  // Get the indexes to identify matrix element
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring i_x, i_y" << std::endl; 
-  Int_t i_x = (Int_t)((x-lowX)/stepX);
-  Int_t i_y = (Int_t)((y-lowY)/stepY);
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: i_x=" << i_x << ", i_y=" << i_y << std::endl; 
-
-  // Check if we are in the domain for the interpolation
-  if(i_x<0 || i_x>(nX-1) || i_y<0 || i_y>(nY-1)){
-    std::cout << "[RooCPSHighMassVBF::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
-    return 0;
-  }
-
-  // Find out the quadrant in the bin
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring quadrant, dx, dy" << std::endl; 
-  Int_t quadrant = 0; // CCW from UR 1,2,3,4
-  dx = masses[i_x]+stepX/2-x;
-  dy = cprimes[i_y]+stepY/2-y;
-  if (dx<=stepX/2 && dy<=stepY/2)
-    quadrant = 1; // upper right
-  if (dx>stepX/2 && dy<=stepY/2)
-    quadrant = 2; // upper left
-  if (dx>stepX/2 && dy>stepY/2)
-    quadrant = 3; // lower left
-  if (dx<=stepX/2 && dy>stepY/2)
-    quadrant = 4; // lower right
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: quadrant=" << quadrant << ", dx=" << dx << ", dy=" << dy << std::endl; 
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring x_1, y1, x2, y2" << std::endl; 
-  switch(quadrant) {
-  case 1:
-    x1 = masses[i_x];
-    y1 = cprimes[i_y];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 2:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    y1 = cprimes[i_y];
-    x2 = masses[i_x];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 3:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    x2 = masses[i_x];
-    y2 = cprimes[i_y];
-    break;
-  case 4:
-    x1 = masses[i_x];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    y2 = cprimes[i_y];
-    break;
-  }
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: x1=" << x1 << ", y1=" << y1 << ", x2=" << x2 << ", y2=" << y2 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring i_x1, i_x2, i_y1, i_y2" << std::endl; 
-  Int_t i_x1 = (Int_t)((x1-lowX)/stepX);
-  if(i_x1<0) i_x1=0;
-  Int_t i_x2 = (Int_t)((x2-lowX)/stepX);
-  if(i_x2>nMass-1) i_x2=nMass-1;
-  Int_t i_y1 = (Int_t)((y1-lowY)/stepY);
-  if(i_y1<0) i_y1=0;
-  Int_t i_y2 = (Int_t)((y2-lowY)/stepY);
-  if(i_y2>nCPrime-1) i_y2=nCPrime-1;
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: i_x1=" << i_x1 << ", i_x2=" << i_x2 << ", i_y1=" << i_y1 << ", i_y2=" << i_y2 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring q11, q12, q21, q22" << std::endl; 
-  Double_t q11 = matrix[i_x1][i_y1];
-  Double_t q12 = matrix[i_x1][i_y2];
-  Double_t q21 = matrix[i_x2][i_y1];
-  Double_t q22 = matrix[i_x2][i_y2];
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: q11=" << q11 << ", q12=" << q12 << ", q21=" << q21 << ", q22=" << q22 << std::endl; 
-
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: declaring d, f" << std::endl;   
-  Double_t d = 1.0*(x2-x1)*(y2-y1);
-  f = 1.0*q11/d*(x2-x)*(y2-y)+1.0*q21/d*(x-x1)*(y2-y)+1.0*q12/d*(x2-x)*(y-y1)+1.0*q22/d*(x-x1)*(y-y1);
-  // std::cout << "[RooCPSHighMassVBF::interpolateMatrix] DEBUG: d=" << d << ", f=" << f << std::endl;
-  
-  return f;
+  return HighMassInterpolation(x, y, "RooCPSHighMassVBF")(matrix);
 }
 
 
@@ -4670,9 +4305,10 @@ ClassImp(RooCPSHighMassVBFNoInterf)
  Double_t RooCPSHighMassVBFNoInterf::evaluate() const 
  {    
 
-   Double_t effKPrime = KPrime/(1-BRnew); 
-   Double_t width = getWidth(mH,effKPrime);
-   Double_t delta = getDelta(mH,effKPrime);
+   Double_t effKPrime = KPrime/(1-BRnew);
+   const HighMassInterpolation interpolate(mH, effKPrime);
+   Double_t width = interpolate(a_width);
+   Double_t delta = interpolate(a_delta);
 
    Double_t bwHM = x / ( TMath::Power( TMath::Power(x,2) - TMath::Power(mH+delta,2) , 2 ) + TMath::Power(x,2)*TMath::Power(effKPrime*width,2) ); 
 
@@ -4699,93 +4335,7 @@ void RooCPSHighMassVBFNoInterf::initMatrices() {
 
 Double_t RooCPSHighMassVBFNoInterf::interpolateMatrix(const Double_t matrix[][5] , const Double_t& x, const Double_t& y) const
 {
-
-  // Dummy copy of ROOT TH2::Interpolate needed because there the function is not constant
-
-  static const Int_t nMass   = 7;
-  static const Int_t nCPrime = 5;
-
-  Double_t masses[nMass]    = {400.,500.,600.,700.,800.,900.,1000.};
-  Double_t cprimes[nCPrime] = {0.2,0.4,0.6,0.8,1.0};
-
-  Double_t f=0;
-  Double_t x1=0,x2=0,y1=0,y2=0;
-  Double_t dx,dy;
-  Double_t stepX = masses[1]-masses[0];
-  Double_t stepY = cprimes[1]-cprimes[0];
-  Double_t lowX = masses[0]-stepX/2;  //Double_t highX = masses[nMass-1]+stepX/2;
-  Double_t lowY = cprimes[0]-stepY/2; //Double_t highY = cprimes[nMass-1]+stepY/2;
-  Int_t nX = nMass;
-  Int_t nY = nCPrime;
-
-  // Get the indexes to identify matrix element
-  Int_t i_x = (Int_t)((x-lowX)/stepX);
-  Int_t i_y = (Int_t)((y-lowY)/stepY);
-
-  // Check if we are in the domain for the interpolation
-  if(i_x<0 || i_x>(nX-1) || i_y<0 || i_y>(nY-1)){
-    // std::cout << "[RooCPSHighMassVBFNoInterf::interpolateMatrix] Cannot interpolate outside array domain, returning 0." << std::endl;
-    return 0;
-  }
-
-  // Find out the quadrant in the bin
-  Int_t quadrant = 0; // CCW from UR 1,2,3,4
-  dx = masses[i_x]+stepX/2-x;
-  dy = cprimes[i_y]+stepY/2-y;
-  if (dx<=stepX/2 && dy<=stepY/2)
-    quadrant = 1; // upper right
-  if (dx>stepX/2 && dy<=stepY/2)
-    quadrant = 2; // upper left
-  if (dx>stepX/2 && dy>stepY/2)
-    quadrant = 3; // lower left
-  if (dx<=stepX/2 && dy>stepY/2)
-    quadrant = 4; // lower right
-
-  switch(quadrant) {
-  case 1:
-    x1 = masses[i_x];
-    y1 = cprimes[i_y];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 2:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    y1 = cprimes[i_y];
-    x2 = masses[i_x];
-    (i_y+1) > nCPrime ? y2 = cprimes[i_y] + stepY : y2 = cprimes[i_y+1];
-    break;
-  case 3:
-    (i_x-1) < 0 ? x1 = masses[i_x] - stepX : x1 = masses[i_x-1];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    x2 = masses[i_x];
-    y2 = cprimes[i_y];
-    break;
-  case 4:
-    x1 = masses[i_x];
-    (i_y-1) < 0 ? y1 = cprimes[i_y] - stepY : y1 = cprimes[i_y-1];
-    (i_x+1) > nMass-1 ? x2 = masses[i_x] + stepX : x2 = masses[i_x+1];
-    y2 = cprimes[i_y];
-    break;
-  }
-
-  Int_t i_x1 = (Int_t)((x1-lowX)/stepX);
-  if(i_x1<0) i_x1=0;
-  Int_t i_x2 = (Int_t)((x2-lowX)/stepX);
-  if(i_x2>nMass-1) i_x2=nMass-1;
-  Int_t i_y1 = (Int_t)((y1-lowY)/stepY);
-  if(i_y1<0) i_y1=0;
-  Int_t i_y2 = (Int_t)((y2-lowY)/stepY);
-  if(i_y2>nCPrime-1) i_y2=nCPrime-1;
-  Double_t q11 = matrix[i_x1][i_y1];
-  Double_t q12 = matrix[i_x1][i_y2];
-  Double_t q21 = matrix[i_x2][i_y1];
-  Double_t q22 = matrix[i_x2][i_y2];
-  Double_t d = 1.0*(x2-x1)*(y2-y1);
-  f = 1.0*q11/d*(x2-x)*(y2-y)+1.0*q21/d*(x-x1)*(y2-y)+1.0*q12/d*(x2-x)*(y-y1)+1.0*q22/d*(x-x1)*(y-y1);
-  
-  // std::cout << "[RooCPSHighMassVBFNoInterf::interpolateMatrix] DEBUG: " << x << " - " << y << "->" << q11 << " / " << q12 << " / " << q21 << " / " << q22 << " / " << f << std::endl;
-  
-  return f;
+  return HighMassInterpolation(x, y)(matrix);
 }
 
 

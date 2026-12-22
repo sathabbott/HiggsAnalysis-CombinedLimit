@@ -65,6 +65,13 @@ The photon and gluon loop functions in `RooScaleLOSM` keep their names
 when RooFit clones them for import into a workspace. Run
 `python3 test/test_losm.py` to check all four functions.
 
+The five high-mass Higgs models in `HZZ4LRooPdfs.cc` use the same
+bilinear interpolation for each table. Each evaluation locates the
+mass and coupling interval once. In the last half-bin above coupling
+1, the lookup now reuses the last column. Earlier versions could read
+past the five coupling values. Run `test/unit/testHighMass.exe` after
+building the native tests below to check the interior and edges.
+
 `AsymptoticLimits`, `Significance`, `MultiDimFit`, `FitDiagnostics` and
 `GoodnessOfFit` evaluate the `autoMCStats` process wrappers and products
 of bin constraints on demand during a fit. Combine keeps the usual
