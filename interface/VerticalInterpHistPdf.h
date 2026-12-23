@@ -10,6 +10,7 @@
 #include "TH1.h"
 #include "SimpleCacheSentry.h"
 #include "FastTemplate_Old.h"
+#include "CMSHistV.h"
 #include <cmath>
 
 class FastVerticalInterpHistPdf;
@@ -178,15 +179,7 @@ class FastVerticalInterpHistPdfV {
         void fill(std::vector<Double_t> &out) const ;
     private:
         const FastVerticalInterpHistPdf & hpdf_;
-        int begin_ = 0;
-        int end_ = 0;
-        int nbins_;
-        struct Block { 
-            int index, begin, end; 
-            Block(int i, int begin_, int end_) : index(i), begin(begin_), end(end_) {}
-        };
-        std::vector<Block> blocks_;
-        std::vector<int> bins_;
+        CMSHistBins bins_;
 };
 
 class FastVerticalInterpHistPdf2D : public FastVerticalInterpHistPdfBase {
@@ -356,15 +349,7 @@ class FastVerticalInterpHistPdf2V {
         void fill(std::vector<Double_t> &out) const ;
     private:
         const FastVerticalInterpHistPdf2 & hpdf_;
-        int begin_ = 0;
-        int end_ = 0;
-        int nbins_;
-        struct Block { 
-            int index, begin, end; 
-            Block(int i, int begin_, int end_) : index(i), begin(begin_), end(end_) {}
-        };
-        std::vector<Block> blocks_;
-        std::vector<int> bins_;
+        CMSHistBins bins_;
 };
 
 

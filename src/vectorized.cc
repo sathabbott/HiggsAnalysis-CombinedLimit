@@ -1,4 +1,5 @@
 #include "vectorized.h"
+#include "vdt/vdtMath.h"
 #include "../interface/Accumulators.h"
 
 void vectorized::mul_add(const uint32_t size, double coeff, double const * __restrict__ iarray, double* __restrict__ oarray) {
@@ -11,6 +12,16 @@ void vectorized::mul_add_sqr(const uint32_t size, double coeff, double const * _
     for (uint32_t i = 0; i < size; ++i) {
         oarray[i] += (coeff * coeff * iarray[i] * iarray[i]);
     } 
+}
+
+void vectorized::mul_add_with_errors(uint32_t size, double coeff,
+                                     const double* __restrict__ values, const double* __restrict__ errors,
+                                     double* __restrict__ result, double* __restrict__ variance) {
+    for (uint32_t i = 0; i < size; ++i) {
+        result[i] += coeff * values[i];
+        // Match the multiplication order in mul_add_sqr.
+        variance[i] += coeff * coeff * errors[i] * errors[i];
+    }
 }
 
 void vectorized::mul_inplace(const uint32_t size, double const * __restrict__ iarray, double* __restrict__ oarray) {

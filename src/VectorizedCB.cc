@@ -1,6 +1,7 @@
 #include "../interface/VectorizedCB.h"
 #include "RooMath.h"
 #include "vectorized.h"
+#include "vdt/vdtMath.h"
 #include "../interface/ProfilingTools.h"
 #include <RooRealVar.h>
 #include <stdexcept>

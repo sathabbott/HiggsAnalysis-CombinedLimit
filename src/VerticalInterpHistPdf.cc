@@ -655,62 +655,13 @@ FastVerticalInterpHistPdfV::FastVerticalInterpHistPdfV(const FastVerticalInterpH
     // check init
     if (hpdf._cache.size() == 0) hpdf.setupCaches();
     if (!hpdf._sentry.good() || !hpdf._init) hpdf.syncTotal();
-    // find bins
-    std::vector<int> bins;
-    RooArgSet obs(hpdf._x.arg());
-    const RooRealVar &x = static_cast<const RooRealVar &>(*obs.first());
-    bool aligned = true;
-    for (int i = 0, n = data.numEntries(); i < n; ++i) {
-        obs = *data.get(i);
-        if (data.weight() == 0 && !includeZeroWeights) continue;
-        int idx = hpdf._cache.FindBin(x.getVal());
-        if (!bins.empty() && idx != bins.back() + 1) aligned = false;
-        bins.push_back(idx);
-    }
-    if (aligned) {
-        begin_ = bins.front();
-        end_   = bins.back()+1;
-        //std::cout << "Created FastVerticalInterpHistPdfV from " << hpdf.GetName() << ", aligned, " << (end_-begin_) << " bins." << std::endl;
-    } else {
-        nbins_ = bins.size();
-        bins_.swap(bins);
-        blocks_.clear();
-        int start = bins_[0], istart = 0;
-        for (int i = 1, n = bins_.size(); i < n; ++i) {
-            if (bins_[i] != bins_[i-1]+1) { 
-                blocks_.push_back(Block(istart,start,bins_[i-1]+1));
-                start = bins_[i];
-                istart = i;
-            }
-        }
-        blocks_.push_back(Block(istart,start,bins_.back()+1));
-        if (blocks_.size() < 4*bins_.size()) {
-            //std::cout << "Created FastVerticalInterpHistPdfV from " << hpdf.GetName() << ", block-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << " blocks." << std::endl;
-            bins_.clear();
-        } else {
-            //std::cout << "Created FastVerticalInterpHistPdfV from " << hpdf.GetName() << ", non-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << " blocks." << std::endl;
-            blocks_.clear();
-        }
-    }
+    bins_.select(hpdf._x.arg(), data, hpdf._cache, includeZeroWeights);
 }
 
-void FastVerticalInterpHistPdfV::fill(std::vector<Double_t> &out) const 
+void FastVerticalInterpHistPdfV::fill(std::vector<Double_t> &out) const
 {
     if (!hpdf_._sentry.good()) hpdf_.syncTotal();
-    if (begin_ != end_) {
-        out.resize(end_-begin_);
-        std::copy(& hpdf_._cache.GetBinContent(begin_), (&hpdf_._cache.GetBinContent(end_-1))+1, out.begin());
-    } else if (!blocks_.empty()) {
-        out.resize(nbins_);
-        for (auto b : blocks_) std::copy(& hpdf_._cache.GetBinContent(b.begin), (&hpdf_._cache.GetBinContent(b.end-1))+1, out.begin()+b.index);
-    } else {
-        out.resize(bins_.size());
-        for (int i = 0, n = bins_.size(); i < n; ++i) {
-            // if ((int)hpdf_._cache.GetNbinsX()>bins_[i]) out[i] = hpdf_._cache.GetBinContent(bins_[i]);
-            // else out[i] = 0;
-            out[i] = hpdf_._cache.GetBinContent(bins_[i]);
-        }
-    }
+    bins_.fill(hpdf_._cache, out);
 }
 
 //=============================================================================================
@@ -1148,63 +1099,12 @@ FastVerticalInterpHistPdf2V::FastVerticalInterpHistPdf2V(const FastVerticalInter
     if (!hpdf._initBase) hpdf.initBase();
     if (hpdf._cache.size() == 0) hpdf._cache = hpdf._cacheNominal;
     if (!hpdf._sentry.good()) hpdf.syncTotal();
-    // find bins
-    std::vector<int> bins;
-    RooArgSet obs(hpdf._x.arg());
-    const RooRealVar &x = static_cast<const RooRealVar &>(*obs.first());
-    bool aligned = true;
-    for (int i = 0, n = data.numEntries(); i < n; ++i) {
-        obs = *data.get(i);
-        if (data.weight() == 0 && !includeZeroWeights) continue;
-        int idx = hpdf._cache.FindBin(x.getVal());
-        if (!bins.empty() && idx != bins.back() + 1) aligned = false;
-        bins.push_back(idx);
-    }
-    if (bins.empty()) {
-        // nothing to do.
-    } else if (aligned) {
-        begin_ = bins.front();
-        end_   = bins.back()+1;
-        //std::cout << "Created FastVerticalInterpHistPdf2V from " << hpdf.GetName() << ", aligned, " << (end_-begin_) << " bins." << std::endl;
-    } else {
-        nbins_ = bins.size();
-        bins_.swap(bins);
-        blocks_.clear();
-        int start = bins_[0], istart = 0;
-        for (int i = 1, n = bins_.size(); i < n; ++i) {
-            if (bins_[i] != bins_[i-1]+1) { 
-                blocks_.push_back(Block(istart,start,bins_[i-1]+1));
-                start = bins_[i];
-                istart = i;
-            }
-        }
-        blocks_.push_back(Block(istart,start,bins_.back()+1));
-        if (blocks_.size() < 4*bins_.size()) {
-            //std::cout << "Created FastVerticalInterpHistPdf2V from " << hpdf.GetName() << ", block-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << " blocks." << std::endl;
-            bins_.clear();
-        } else {
-            //std::cout << "Created FastVerticalInterpHistPdf2V from " << hpdf.GetName() << ", non-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << " blocks." << std::endl;
-            blocks_.clear();
-        }
-    }
+    bins_.select(hpdf._x.arg(), data, hpdf._cache, includeZeroWeights);
 }
 
-void FastVerticalInterpHistPdf2V::fill(std::vector<Double_t> &out) const 
+void FastVerticalInterpHistPdf2V::fill(std::vector<Double_t> &out) const
 {
     if (!hpdf_._sentry.good()) hpdf_.syncTotal();
-    if (begin_ != end_) {
-        out.resize(end_-begin_);
-        std::copy(& hpdf_._cache.GetBinContent(begin_), (&hpdf_._cache.GetBinContent(end_-1))+1, out.begin());
-    } else if (!blocks_.empty()) {
-        out.resize(nbins_);
-        for (auto b : blocks_) std::copy(& hpdf_._cache.GetBinContent(b.begin), (&hpdf_._cache.GetBinContent(b.end-1))+1, out.begin()+b.index);
-    } else {
-        out.resize(bins_.size());
-        for (int i = 0, n = bins_.size(); i < n; ++i) {
-          // if ((int)hpdf_._cache.GetNbinsX()>bins_[i]) out[i] = hpdf_._cache.GetBinContent(bins_[i]);
-          //   else out[i] = 0;
-            out[i] = hpdf_._cache.GetBinContent(bins_[i]);
-        }
-    }
+    bins_.fill(hpdf_._cache, out);
 }
 

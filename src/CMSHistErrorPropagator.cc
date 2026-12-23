@@ -101,8 +101,8 @@ void CMSHistErrorPropagator::updateCache(int eval) const {
     valsum_.Clear();
     std::fill(err2sum_.begin(), err2sum_.end(), 0.);
     for (unsigned i = 0; i < vfuncs_.size(); ++i) {
-      vectorized::mul_add(valsum_.size(), coeffvals_[i], &(vfuncs_[i]->cache()[0]), &valsum_[0]);
-      vectorized::mul_add_sqr(valsum_.size(), coeffvals_[i], &(vfuncs_[i]->errors()[0]), &err2sum_[0]);
+      vectorized::mul_add_with_errors(valsum_.size(), coeffvals_[i], &vfuncs_[i]->cache()[0],
+                                      &vfuncs_[i]->errors()[0], &valsum_[0], &err2sum_[0]);
     }
     vectorized::sqrt(valsum_.size(), &err2sum_[0], &toterr_[0]);
     cache_ = valsum_;

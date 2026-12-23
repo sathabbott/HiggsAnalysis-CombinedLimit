@@ -341,8 +341,8 @@ void CMSHistSum::updateCache() const {
         staging_.Scale(storage_[process_fields_[i]].Integral() / staging_.Integral());
       }
       staging_.CropUnderflows();
-      vectorized::mul_add(valsum_.size(), coeffvals_[i], &(staging_[0]), &valsum_[0]);
-      vectorized::mul_add_sqr(valsum_.size(), coeffvals_[i], &(binerrors_[i][0]), &err2sum_[0]);
+      vectorized::mul_add_with_errors(valsum_.size(), coeffvals_[i], &staging_[0],
+                                      &binerrors_[i][0], &valsum_[0], &err2sum_[0]);
     }
     vectorized::sqrt(valsum_.size(), &err2sum_[0], &toterr_[0]);
     cache_ = valsum_;

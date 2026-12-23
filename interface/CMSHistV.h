@@ -1,106 +1,77 @@
 #ifndef CMSHistV_h
 #define CMSHistV_h
-#include <ostream>
+#include <algorithm>
 #include <vector>
-#include <memory>
-#include "RooAbsReal.h"
-#include "RooArgSet.h"
-#include "RooListProxy.h"
-#include "RooRealProxy.h"
-#include "RooArgProxy.h"
 #include "RooAbsData.h"
-#include "Rtypes.h"
+#include "RooArgSet.h"
 #include "RooRealVar.h"
+
+// Read the selected bins in data order, keeping gaps and repeated bins.
+class CMSHistBins {
+ public:
+  template <class Histogram>
+  void select(const RooAbsReal& observable, const RooAbsData& data,
+              const Histogram& hist, bool includeZeroWeights) {
+    blocks_.clear();
+    nbins_ = 0;
+    RooArgSet obs(observable);
+    const RooRealVar& x = static_cast<const RooRealVar&>(*obs.first());
+    for (int i = 0, n = data.numEntries(); i < n; ++i) {
+      obs = *data.get(i);
+      if (data.weight() == 0 && !includeZeroWeights) continue;
+      const int idx = hist.FindBin(x.getVal());
+      if (blocks_.empty() || idx != blocks_.back().first + blocks_.back().size)
+        blocks_.push_back({idx, 1});
+      else
+        ++blocks_.back().size;
+      ++nbins_;
+    }
+  }
+
+  template <class Histogram>
+  void fill(const Histogram& hist, std::vector<double>& out) const {
+    out.resize(nbins_);
+    if (blocks_.size() == 1) {
+      std::copy_n(&hist.GetBinContent(blocks_.front().first), nbins_, out.begin());
+      return;
+    }
+    auto dest = out.begin();
+    for (const auto& block : blocks_) {
+      // For short runs it costs more to call the bulk copy routine.
+      if (block.size < 6) {
+        for (int i = 0; i < block.size; ++i)
+          *dest++ = hist.GetBinContent(block.first + i);
+      } else {
+        dest = std::copy_n(&hist.GetBinContent(block.first), block.size, dest);
+      }
+    }
+  }
+
+ private:
+  struct Block {
+    int first, size;
+  };
+  int nbins_ = 0;
+  std::vector<Block> blocks_;
+};
 
 template <class T>
 class CMSHistV {
  public:
-  CMSHistV(const T&, const RooAbsData& data, bool includeZeroWeights = false);
-  void fill(std::vector<Double_t>& out) const;
+  CMSHistV(const T& hpdf, const RooAbsData& data, bool includeZeroWeights = false)
+      : hpdf_(hpdf) {
+    hpdf.updateCache();
+    bins_.select(hpdf.x_.arg(), data, hpdf.cache(), includeZeroWeights);
+  }
+
+  void fill(std::vector<double>& out) const {
+    hpdf_.updateCache();
+    bins_.fill(hpdf_.cache(), out);
+  }
 
  private:
   const T& hpdf_;
-  int begin_ = 0;
-  int end_ = 0;
-  int nbins_;
-  struct Block {
-    int index, begin, end;
-    Block(int i, int begin_, int end_) : index(i), begin(begin_), end(end_) {}
-  };
-  std::vector<Block> blocks_;
-  std::vector<int> bins_;
+  CMSHistBins bins_;
 };
-
-template <class T>
-CMSHistV<T>::CMSHistV(const T& hpdf, const RooAbsData& data,
-                      bool includeZeroWeights)
-    : hpdf_(hpdf) {
-  hpdf.updateCache();
-  std::vector<int> bins;
-  RooArgSet obs(hpdf.x_.arg());
-  const RooRealVar& x = static_cast<const RooRealVar&>(*obs.first());
-  bool aligned = true;
-  for (int i = 0, n = data.numEntries(); i < n; ++i) {
-    obs = *data.get(i);
-    if (data.weight() == 0 && !includeZeroWeights) continue;
-    int idx = hpdf.cache().FindBin(x.getVal());
-    if (!bins.empty() && idx != bins.back() + 1) aligned = false;
-    bins.push_back(idx);
-  }
-  if (bins.empty()) {
-    // nothing to do.
-  } else if (aligned) {
-    begin_ = bins.front();
-    end_ = bins.back() + 1;
-    // std::cout << "Created CMSHistV from " << hpdf.GetName() << ",
-    // aligned, " << (end_-begin_) << " bins." << std::endl;
-  } else {
-    nbins_ = bins.size();
-    bins_.swap(bins);
-    blocks_.clear();
-    int start = bins_[0], istart = 0;
-    for (int i = 1, n = bins_.size(); i < n; ++i) {
-      if (bins_[i] != bins_[i - 1] + 1) {
-        blocks_.push_back(Block(istart, start, bins_[i - 1] + 1));
-        start = bins_[i];
-        istart = i;
-      }
-    }
-    blocks_.push_back(Block(istart, start, bins_.back() + 1));
-    if (blocks_.size() < 4 * bins_.size()) {
-      // std::cout << "Created CMSHistV from " << hpdf.GetName() << ",
-      // block-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << "
-      // blocks." << std::endl;
-      bins_.clear();
-    } else {
-      // std::cout << "Created CMSHistV from " << hpdf.GetName() << ",
-      // non-aligned, " << bins_.size() << " bins, " <<  blocks_.size() << "
-      // blocks." << std::endl;
-      blocks_.clear();
-    }
-  }
-}
-
-template <class T>
-void CMSHistV<T>::fill(std::vector<Double_t>& out) const {
-  hpdf_.updateCache();
-  if (begin_ != end_) {
-    out.resize(end_ - begin_);
-    std::copy(&hpdf_.cache().GetBinContent(begin_),
-              (&hpdf_.cache().GetBinContent(end_-1))+1, out.begin());
-  } else if (!blocks_.empty()) {
-    out.resize(nbins_);
-    for (auto b : blocks_)
-      std::copy(&hpdf_.cache().GetBinContent(b.begin),
-                (&hpdf_.cache().GetBinContent(b.end-1))+1, out.begin() + b.index);
-  } else {
-    out.resize(bins_.size());
-    for (int i = 0, n = bins_.size(); i < n; ++i) {
-      out[i] = hpdf_.cache().GetBinContent(bins_[i]);
-      // if ((int)hpdf_.cache().GetNbinsX()>bins_[i]) out[i] = hpdf_.cache().GetBinContent(bins_[i]);
-      // else out[i]=0;
-    }
-  }
-}
 
 #endif

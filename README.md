@@ -99,9 +99,18 @@ keep their existing evaluation paths.
 
 With `--use-histsum`, changing only a process rate reuses the shapes
 from the last complete interpolation. External morphs and
-`FAST_VERTICAL_MORPH` still use their own update logic. To compare
-both histogram implementations with a fresh evaluation, run
-the following commands in a built CMSSW environment.
+`FAST_VERTICAL_MORPH` still use their own update logic.
+
+`CMSHistSum` and `CMSHistErrorPropagator` add the bin contents and
+variances in one pass per process. They keep the order of the processes
+and the multiplications. `CMSHistV`, `FastVerticalInterpHistPdfV` and
+`FastVerticalInterpHistPdf2V` read consecutive bins together, preserving
+data order and repeated bins. If no entries remain after skipping zero
+weights, all three return an empty vector. Use data coordinates inside
+the histogram bins, such as the bin centers.
+
+To check bin selection, sums, variances and the comparison with a fresh
+evaluation, run these commands in a built CMSSW environment.
 
     make -C test/unit testCMSHist.exe
     test/unit/testCMSHist.exe
